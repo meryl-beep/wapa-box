@@ -14,7 +14,9 @@ The installer fetches EmulatorJS 4.2.3 and one emulator ("core") per system from
 | `n64` | Nintendo 64 | Mupen64Plus-Next | `.n64`, `.z64`, `.v64` |
 | `psx` | PlayStation | PCSX ReARMed | `.chd`, `.pbp`, `.iso`; a game on several files (`.cue` with `.bin` tracks) as one `.zip` |
 
-Any of them can also be a `.zip` or `.7z`. For box art, put a picture with the same name beside the game (`Super Metroid (USA).sfc` and `Super Metroid (USA).png`, or `.jpg`, `.webp`); without one the game gets a pixel cartridge. Underscores in names show as spaces. Files nginx can read are enough: the folder and files readable by everyone (the default when you copy them in as root or with `sudo cp`). A file manager page that can upload games is planned (PLAN 2.5).
+Any of them can also be a `.zip` or `.7z`. For box art, put a picture with the same name beside the game (`Super Metroid (USA).sfc` and `Super Metroid (USA).png`, or `.jpg`, `.webp`); without one the game gets a pixel cartridge. Underscores in names show as spaces. Files nginx can read are enough: the folder and files readable by everyone (the default when you copy them in as root or with `sudo cp`).
+
+**Adding games from the browser** (admins with two-factor on, at home, as for Server tools → Files): on the Games page, press **Add games** or drop the files on the page. Each goes into its system's folder by its extension (a `.gb` into `gb`). A `.zip` or `.7z` could be any system's, so the page asks which. On a system's own page everything dropped goes into that system, box art pictures included. Other files are left out, with a note saying which. Big files go up in 8 MB pieces, as in Files.
 
 The PlayStation core runs most games without a BIOS (it has its own stand-in), but some need the real one: put `scph5501.bin` (USA; `scph5500.bin` Japan, `scph5502.bin` Europe, or `scph1001.bin`) in the `psx` folder, dumped from your own console. It isn't listed as a game.
 

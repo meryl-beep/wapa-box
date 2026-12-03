@@ -10,6 +10,7 @@ name: USB installer image
 on:
   workflow_dispatch:
   push:
+    branches: ['**']   # not tags: each release makes one, and that's no reason to build again
     paths: ['iso/**', 'installer/**', '.github/workflows/iso.yml']
 
 permissions:
@@ -62,15 +63,8 @@ jobs:
           pacman -S --noconfirm --needed github-cli
           tag="usb-$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA:0:7}"
           iso=$(ls out/wapa-box-*.iso)
-          {
-            echo "The wapa-box USB installer, built from ${GITHUB_SHA:0:7}."
-            echo
-            echo "Download the .iso and write it to a USB stick (8 GB or more) with balenaEtcher, or Rufus in DD image mode. Start the computer from it with Secure Boot off. **It erases the computer's whole disk.**"
-            echo
-            echo "The steps: https://github.com/$GH_REPO/wiki/Install-from-a-USB-stick"
-            echo
-            echo "Check the download: \`sha256sum -c SHA256SUMS\`"
-          } > notes.md
+          # The notes, with the Rufus steps: src/iso/release-notes.md, @SHA@ the commit.
+          sed "s/@SHA@/${GITHUB_SHA:0:7}/g" src/iso/release-notes.md > notes.md
           gh release create "$tag" "$iso" out/SHA256SUMS --target "$GITHUB_SHA" \
             --title "USB installer $(date -u +%Y-%m-%d) (${GITHUB_SHA:0:7})" --notes-file notes.md --latest
           gh release list --limit 100 --json tagName,createdAt -q '[.[] | select(.tagName | startswith("usb-"))] | sort_by(.createdAt) | reverse | .[3:][] | .tagName' |

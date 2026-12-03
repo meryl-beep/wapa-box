@@ -19,7 +19,8 @@
 # deleting for good, emptying the trash):  files.py job <job id>
 #
 # Only the media library folders (Jellyfin's libraries, Sonarr's and Radarr's root folders, and
-# /srv/media) and the download folder (DOWNLOAD_DIR) can be reached. A path is a root's id and a
+# /srv/media), the download folder (DOWNLOAD_DIR) and, with games on, the games folder (GAMES_DIR)
+# can be reached. A path is a root's id and a
 # path inside it; every part is checked (no "..", ".", empty parts, NUL or control characters),
 # then resolved with realpath and must still be inside that root, so a symlink can't lead out.
 # Changes act on the item itself, never on what a symlink points to. Nothing here goes through a
@@ -303,6 +304,9 @@ def roots():
         found += [(name + ' · ' + os.path.basename(p.rstrip('/')), p, 'library') for name, p in arr_roots()]
         found.append(('Media', '/srv/media', 'library'))
         found.append(('Downloads', conf_value('DOWNLOAD_DIR') or '/srv/downloads', 'downloads'))
+        # The games folder (install.sh --with-games): the Games page adds games through it.
+        if conf_value('WITH_GAMES') == 'yes':
+            found.append(('Games', conf_value('GAMES_DIR') or '/srv/media/games', 'games'))
         # wapa-box's drives (drives.sh), whole: a drive used as it was may have files outside the
         # folders it added to the libraries.
         try:

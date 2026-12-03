@@ -18,10 +18,28 @@ const ROOT = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const ctx = vm.createContext({ console, URLSearchParams, URL, crypto: globalThis.crypto, location: { hash: '#/' } });
 for (const file of ['core.js', 'games.js']) vm.runInContext(read(`web/js/${file}`), ctx, { filename: file });
-const g = vm.runInContext('({ GAME_SYSTEMS, PSX_BIOS, parseGameList, parseSystems, gameConfig, gameTitle, gameFileUrl, gamePlayUrl, tvTakes, recentGames })', ctx);
+const g = vm.runInContext('({ GAME_SYSTEMS, PSX_BIOS, parseGameList, parseSystems, gameConfig, gameTitle, gameFileUrl, gamePlayUrl, tvTakes, recentGames, romTarget })', ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const sys = dir => g.GAME_SYSTEMS.find(s => s.dir === dir);
 const file = (name, size = 1) => ({ name, type: 'file', mtime: 'Mon, 01 Dec 2026 10:00:00 GMT', size });
+
+// ---------- Adding games ----------
+
+test('a dropped file goes in its system folder; a zip asks which; pictures only on a system page; the rest is left out', () => {
+  const t = (name, here = null) => plain(g.romTarget(name, here));
+  assert.deepEqual(t('Star Courier (USA).gba'), { dir: 'gba' });
+  assert.deepEqual(t('Lantern.SFC'), { dir: 'snes' }, 'any letter case');
+  assert.deepEqual(t('Pocket.gb'), { dir: 'gb' }, 'a .gb plays on both Game Boys: it goes with the first');
+  assert.deepEqual(t('Disc.chd'), { dir: 'psx' });
+  assert.deepEqual(t('SCPH5501.BIN'), { dir: 'psx' }, 'the PlayStation BIOS, not a Mega Drive .bin');
+  assert.deepEqual(t('Sonic.bin'), { dir: 'megadrive' });
+  assert.equal(t('Arcade.zip').ask.length, g.GAME_SYSTEMS.length, 'a .zip could be any system');
+  assert.deepEqual(t('Arcade.7z', 'nes'), { dir: 'nes' }, 'on a system page, a .zip goes there');
+  assert.deepEqual(t('Lantern.png', 'nes'), { dir: 'nes' }, 'box art on its system page');
+  assert.match(t('Lantern.png').why, /picture/);
+  assert.match(t('Sonic.md', 'nes').why, /NES/, "a Mega Drive game on the NES page isn't put there");
+  for (const bad of ['readme.txt', 'noextension', '.hidden.nes', 'a/b.nes', 'a\\b.nes']) assert.ok(t(bad).why, bad);
+});
 
 // ---------- The listing ----------
 

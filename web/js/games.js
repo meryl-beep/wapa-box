@@ -14,6 +14,9 @@
 //   #/games                  the systems that have games, and Recently played
 //   #/games/<system>         that system's games
 //   #/games/<system>?play=<file>   playing one
+// Adding games (admins who may use the server tools: two-factor, at home): drop the files on a
+// Games page, or Add games. Each goes into its system's folder through the file manager's upload
+// (files.js filesUpload, files.py's Games folder), which nginx lets only those admins use.
 
 // dir is the folder in GAMES_DIR; core the EmulatorJS core install.sh fetches for it; ext the
 // files that count as games there (zip and 7z: EmulatorJS unpacks them); tv the files the TV's
@@ -424,6 +427,117 @@ function gamesRecent(el, systems) {
   return () => { stopped = true; stopArt(); };
 }
 
+// ---------- Adding games ----------
+
+// Which system's folder a file goes in. here: the system page it was dropped on, or null for the
+// first Games page. Returns { dir }, { ask: [dirs] } (a .zip or .7z: any system), or { why }.
+function romTarget(name, here) {
+  const ext = extOf(name);
+  if (!ext || name.startsWith('.') || /[\/\\]/.test(name)) return { why: "isn't a game file" };
+  if (PSX_BIOS.includes(name.toLowerCase())) return { dir: 'psx' };
+  if (here) {
+    const sys = gameSystem(here);
+    if (!sys) return { why: "isn't a game file" };
+    return [...sys.ext, ...GAME_ARCHIVES, ...GAME_ART].includes(ext) ? { dir: here } : { why: `isn't a ${sys.name} game` };
+  }
+  if (GAME_ART.includes(ext)) return { why: "is a picture: drop box art on its system's page" };
+  if (GAME_ARCHIVES.includes(ext)) return { ask: GAME_SYSTEMS.map(s => s.dir) };
+  // .gb plays on both Game Boys: it goes with the first.
+  const takes = GAME_SYSTEMS.filter(s => s.ext.includes(ext)).map(s => s.dir);
+  if (!takes.length) return { why: "isn't a game wapa-box plays" };
+  return { dir: takes[0] };
+}
+
+// The Add games button, and dropping files anywhere on the page. Shown only when the file manager
+// answers (an admin with two-factor, at home) and has the Games folder. done(): show the new list.
+function gamesAdd(root, here, done) {
+  let stopped = false;
+  let busy = false;
+  (async () => {
+    const r = await filesRequest('roots', {});
+    const games = r.status === 200 ? (r.data?.roots || []).find(x => x.kind === 'games') : null;
+    if (stopped || !games || !root.isConnected) return;
+    const bar = document.createElement('div');
+    bar.className = 'actions games-add';
+    bar.innerHTML = `
+      <button class="btn btn-tonal btn-small state" type="button" id="games-add">
+        <span class="material-symbols-sharp" aria-hidden="true">upload</span><span>Add games</span></button>
+      <input type="file" id="games-pick" multiple hidden>
+      <p class="body-medium muted games-add-status" id="games-add-status" role="status">Or drop game files on this page.</p>`;
+    root.querySelector('h1')?.after(bar);
+    const status = (text, tone = '') => { const el = bar.querySelector('#games-add-status'); el.textContent = text; el.dataset.tone = tone; };
+    const pick = bar.querySelector('#games-pick');
+    bar.querySelector('#games-add').onclick = () => { if (!busy) pick.click(); };
+    pick.onchange = () => { const list = [...pick.files]; pick.value = ''; add(list); };
+    const over = on => root.classList.toggle('games-drop-on', on);
+    root.addEventListener('dragover', e => { if (busy || !e.dataTransfer?.types?.includes('Files')) return; e.preventDefault(); over(true); });
+    root.addEventListener('dragleave', e => { if (!root.contains(e.relatedTarget)) over(false); });
+    root.addEventListener('drop', e => {
+      over(false);
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      if (!busy) add([...e.dataTransfer.files]);
+    });
+
+    // A .zip or .7z could be any system's: asked once for all of them.
+    async function askSystem(names) {
+      const yes = await sysConfirm(`
+        <form method="dialog" class="request-panel sys-confirm">
+          <div class="login-head" aria-hidden="true"><span>Games</span><span>Which system</span></div>
+          <h2 class="headline-small">Which system ${names.length === 1 ? 'is this game' : 'are these games'} for?</h2>
+          <p class="body-medium">${names.map(esc).join(', ')}</p>
+          <label class="field"><span>System</span><select name="sys" class="select">${GAME_SYSTEMS.map(s =>
+            `<option value="${s.dir}">${esc(s.name)}</option>`).join('')}</select></label>
+          <div class="actions">
+            <button class="btn btn-filled state" type="submit" value="yes">Add</button>
+            <button class="btn btn-tonal state" value="no">Cancel</button>
+          </div>
+        </form>`);
+      return yes ? sysDialog.querySelector('[name="sys"]')?.value || null : null;
+    }
+
+    async function add(files) {
+      const plan = [];
+      const skipped = [];
+      for (const f of files) {
+        const t = romTarget(f.name, here);
+        const why = t.why || fileNameWhy(f.name);
+        if (why) skipped.push(`${f.name} ${t.why ? why : `: ${why}`}`);
+        else plan.push({ file: f, dir: t.dir || null });
+      }
+      const open = plan.filter(x => !x.dir);
+      if (open.length) {
+        const dir = await askSystem(open.map(x => x.file.name));
+        if (!dir) return;
+        open.forEach(x => { x.dir = dir; });
+      }
+      if (skipped.length) snackbar(`Left out: ${skipped.join('; ')}.`);
+      if (!plan.length) return;
+      busy = true;
+      bar.querySelector('#games-add').disabled = true;
+      let n = 0;
+      const total = plan.reduce((t, x) => t + x.file.size, 0);
+      let before = 0;
+      for (const x of plan) {
+        const problem = await filesUpload({ root: games.id, path: x.dir, name: x.file.name, size: x.file.size }, x.file, {
+          progress: f => status(`Adding ${x.file.name}: ${total ? Math.floor(((before + f * x.file.size) / total) * 100) : 100}% of ${plan.length} file${plan.length === 1 ? '' : 's'}`),
+          stopped: () => stopped,
+        });
+        before += x.file.size;
+        if (stopped) return;
+        if (problem) snackbar(`${x.file.name}: ${problem}`);
+        else n++;
+      }
+      busy = false;
+      bar.querySelector('#games-add').disabled = false;
+      // The page is drawn again with the new games, so the outcome goes in a snackbar.
+      if (n) { snackbar(`Added ${n} game file${n === 1 ? '' : 's'}.`); gamesState = null; done(); }
+      else status('Nothing was added.', 'bad');
+    }
+  })();
+  return () => { stopped = true; };
+}
+
 // ---------- The pages ----------
 
 async function gamesPage(view, dir, query) {
@@ -451,12 +565,13 @@ async function gamesPage(view, dir, query) {
             <div class="media game-art">${px('gamepad', 'px-xl')}</div>
             <div class="card-text"><div class="title">${esc(s.name)}</div><div class="support" lang="de">${esc(s.de)}</div></div>
           </a>`).join('')}</div>`
-        : emptyState('gamepad', 'No games yet', 'Put games in the server\'s games folder, one folder per system (nes, snes, gb, gbc, gba, megadrive, n64, psx).')}
+        : emptyState('gamepad', 'No games yet', 'Put games in the server\'s games folder, one folder per system (nes, snes, gb, gbc, gba, megadrive, n64, psx). Admins can drop them on this page at home.')}
       </div>`;
     const root = view.querySelector('.enter');
     const tv = gamesTv(root);
     const stopRecent = gamesRecent(root.querySelector('#games-recent'), st.systems);
-    cleanup = () => { tv.stop(); stopRecent(); };
+    const stopAdd = gamesAdd(root, null, () => route());
+    cleanup = () => { tv.stop(); stopRecent(); stopAdd(); };
     return;
   }
 
@@ -507,5 +622,6 @@ async function gamesPage(view, dir, query) {
   const root = view.querySelector('.enter');
   const tv = gamesTv(root);
   const stopArt = loadGameArt(root, dir);
-  cleanup = () => { tv.stop(); stopArt(); };
+  const stopAdd = gamesAdd(root, dir, () => route());
+  cleanup = () => { tv.stop(); stopArt(); stopAdd(); };
 }

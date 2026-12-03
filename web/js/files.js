@@ -45,6 +45,43 @@ async function filesRequest(action, params, { method = 'GET', body } = {}) {
   return { status: res.status, data: await res.json().catch(() => null) };
 }
 
+// One file into a folder the file manager reaches, piece by piece, carrying on from what the
+// server has. at: { root, path, name, size }. progress(fraction done); stopped(): true to give up.
+// Returns '' once it's there, 'stopped', or what went wrong. The Games page uses it too.
+async function filesUpload(at, file, { progress = () => {}, stopped = () => false } = {}) {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const q = { ...at, id };
+  const cancel = () => filesRequest('upload-cancel', { root: at.root, path: at.path, id }, { method: 'POST' });
+  // Piece by piece; once all are there (offset = size), an empty piece finishes it if the
+  // last one couldn't (another action held the lock).
+  let offset = 0;
+  let tries = 0;
+  for (let rounds = 0; rounds < 100000; rounds++) {
+    if (stopped()) { cancel(); return 'stopped'; }
+    const end = Math.min(file.size, offset + FILES_PIECE);
+    progress(file.size ? offset / file.size : 0);
+    const r = await filesRequest('upload', { ...q, offset }, { method: 'POST', body: file.slice(offset, end) });
+    if (r.status === 200) {
+      if (r.data.done) { progress(1); return ''; }
+      offset = r.data.have;
+      tries = 0;
+      continue;
+    }
+    // The server has another amount than thought: carry on from there.
+    if (r.status === 409 && typeof r.data?.have === 'number' && !r.data.busy && r.data.have !== offset) { offset = r.data.have; continue; }
+    // Busy, or the network blinked: the same piece again, a few times.
+    if ((r.status === 409 && r.data?.busy) || r.status === 0 || r.status >= 502) {
+      if (++tries > 6) break;
+      await new Promise(ok => setTimeout(ok, 2000));
+      continue;
+    }
+    cancel();
+    return r.data?.error || "the upload didn't work.";
+  }
+  cancel();
+  return 'the upload stopped. Try again.';
+}
+
 // The Files box on the Server tools page. tools: { jobStarted(id, action, target) } from the
 // page, which follows the running action. Returns { stop, jobEnded(job), showJob(job) }.
 function filesBox(box, tools) {
@@ -249,41 +286,14 @@ function filesBox(box, tools) {
   }
 
   async function upload(file) {
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-    const at = { root: root.id, path: dir, name: file.name, id, size: file.size };
     const why = fileNameWhy(file.name);
     if (why) { snackbar(`${file.name}: ${why}`); return false; }
-    const cancel = () => filesRequest('upload-cancel', { root: at.root, path: at.path, id }, { method: 'POST' });
-    // Piece by piece; once all are there (offset = size), an empty piece finishes it if the
-    // last one couldn't (another action held the lock).
-    let offset = 0;
-    let tries = 0;
-    for (let rounds = 0; rounds < 100000; rounds++) {
-      if (stopped) { cancel(); return false; }
-      const end = Math.min(file.size, offset + FILES_PIECE);
-      status(`Uploading ${file.name}: ${file.size ? Math.floor((offset / file.size) * 100) : 0}% of ${bytes(file.size)}`);
-      const r = await filesRequest('upload', { ...at, offset }, { method: 'POST', body: file.slice(offset, end) });
-      if (r.status === 200) {
-        if (r.data.done) return true;
-        offset = r.data.have;
-        tries = 0;
-        continue;
-      }
-      // The server has another amount than thought: carry on from there.
-      if (r.status === 409 && typeof r.data?.have === 'number' && !r.data.busy && r.data.have !== offset) { offset = r.data.have; continue; }
-      // Busy, or the network blinked: the same piece again, a few times.
-      if ((r.status === 409 && r.data?.busy) || r.status === 0 || r.status >= 502) {
-        if (++tries > 6) break;
-        await new Promise(ok => setTimeout(ok, 2000));
-        continue;
-      }
-      snackbar(`${file.name}: ${r.data?.error || "the upload didn't work."}`);
-      cancel();
-      return false;
-    }
-    snackbar(`${file.name}: the upload stopped. Try again.`);
-    cancel();
-    return false;
+    const problem = await filesUpload({ root: root.id, path: dir, name: file.name, size: file.size }, file, {
+      progress: f => status(`Uploading ${file.name}: ${Math.floor(f * 100)}% of ${bytes(file.size)}`),
+      stopped: () => stopped,
+    });
+    if (problem && problem !== 'stopped') snackbar(`${file.name}: ${problem}`);
+    return !problem;
   }
   async function uploadAll(list) {
     if (!list.length || uploading) return;

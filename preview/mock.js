@@ -2176,8 +2176,12 @@ ${Array.from({ length: 360 }, (_, n) => {
   const files = {
     roots: [{ id: 'a1b2c3d4e5f6', name: 'Movies', path: '/srv/media/movies', kind: 'library', drive: 1 },
       { id: 'b2c3d4e5f6a1', name: 'Shows', path: '/srv/media/shows', kind: 'library', drive: 1 },
-      { id: 'c3d4e5f6a1b2', name: 'Downloads', path: '/srv/downloads', kind: 'downloads', drive: 2 }],
+      { id: 'c3d4e5f6a1b2', name: 'Downloads', path: '/srv/downloads', kind: 'downloads', drive: 2 },
+      // The games folder (games on): what the Games page adds games to. An upload there shows up
+      // in the Games lists too (games.folders).
+      { id: 'd4e5f6a1b2c3', name: 'Games', path: '/srv/media/games', kind: 'games', drive: 1 }],
     tree: {
+      d4e5f6a1b2c3: fdir(Object.fromEntries(['nes', 'snes', 'gb', 'gbc', 'gba', 'megadrive', 'n64', 'psx'].map(d => [d, fdir({})]))),
       a1b2c3d4e5f6: fdir({
         'Pale Frequency (2021)': fdir({ 'Pale Frequency (2021).mkv': ffile(4.2e9), 'Pale Frequency (2021).en.srt': ffile(81234) }),
         'Hidden Corridor (2019)': fdir({ 'Hidden Corridor (2019).mkv': ffile(2.9e9) }),
@@ -2255,6 +2259,7 @@ ${Array.from({ length: 360 }, (_, n) => {
       up.pieces.push(n);
       if (up.have < Number(q.size)) return sysJson({ have: up.have });
       at.kids[q.name] = ffile(up.have, 0);
+      if (root.kind === 'games') (games.folders[q.path] ||= []).push(gf(q.name, up.have));
       toolsNote('upload', shown(root, [q.path, q.name].filter(Boolean).join('/')), `ok: ${up.have} bytes${root.kind === 'library' ? ` (rescanning ${root.name})` : ''}`);
       return sysJson({ have: up.have, done: true, rescan: root.kind === 'library' ? [root.name] : [] });
     }

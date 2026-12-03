@@ -2289,6 +2289,12 @@ button.card {
   color: var(--md-on-surface-variant);
 }
 .card-system .game-art { aspect-ratio: 4 / 3; }
+/* Adding games (admins at home): the Add games row, and the page lit while files are dragged over it. */
+.games-add { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0 16px; }
+.games-add-status { margin: 0; flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.games-add-status[data-tone="bad"] { color: var(--md-error); }
+.games-add-status[data-tone="ok"] { color: var(--md-primary-text); }
+.games-drop-on { outline: 2px dashed var(--md-primary); outline-offset: 8px; }
 .game-art.has-art > .px { visibility: hidden; }
 .card:hover .game-art,
 .card:focus-visible .game-art { color: var(--md-primary); }

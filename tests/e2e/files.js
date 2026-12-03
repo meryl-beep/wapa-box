@@ -19,7 +19,7 @@ const jobDone = () => p.waitForFunction(() => __mock.tools.job.state === 'done',
 await p.goto(B + '#/'); await p.waitForTimeout(300); await p.evaluate(() => __mock.auth.enable());
 await p.goto(B + '#/tools?files'); await p.waitForSelector('#files-list .files-row'); await settle();
 check('Files opens from #/tools?files, beside Packages', await p.getAttribute('#tools-tabs [data-tools-show="files"]', 'aria-pressed') === 'true' && await p.isHidden('[data-tools-tab="packages"]'));
-check('a chip per folder, the first chosen', (await p.$$('#files-roots .chip')).length === 3 && await p.getAttribute('#files-roots [data-root="a1b2c3d4e5f6"]', 'aria-pressed') === 'true');
+check('a chip per folder, the first chosen', (await p.$$('#files-roots .chip')).length === 4 && await p.getAttribute('#files-roots [data-root="a1b2c3d4e5f6"]', 'aria-pressed') === 'true');
 check('folders listed', JSON.stringify(await names()) === JSON.stringify(['Broken Meridian (2022)', 'Hidden Corridor (2019)', 'Pale Frequency (2021)']), JSON.stringify(await names()));
 check('fits a phone', await fits());
 // into a folder; the breadcrumbs lead back
