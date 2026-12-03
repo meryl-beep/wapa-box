@@ -706,7 +706,7 @@ video {
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
-  max-height: 78vh;
+  max-height: calc(100vh - 120px);   /* the screen less the top bar and the line under the video */
   background: #000000;
   border: 1px solid var(--md-outline);
 }

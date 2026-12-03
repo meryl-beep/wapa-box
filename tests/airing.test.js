@@ -73,7 +73,7 @@ test('every /airing/ location, and what is marked', () => {
   assert.deepEqual(locations, [
     'location = /airing/week {',
     '#@TR location ~ "^/airing/(?<wapa_rules>rules(?:/[1-9][0-9]{0,8})?)$" {',
-    '#@WEB location ~ "^/airing/cover/(?<wapa_cover>(?:medium|large)/[A-Za-z0-9_-]{1,100}\\.(?:jpg|jpeg|png|webp|gif))$" {',
+    '#@WEB location ~ "^/airing/cover/(?<wapa_cover>(?:small|medium|large)/[A-Za-z0-9_-]{1,100}\\.(?:jpg|jpeg|png|webp|gif))$" {',
     'location /airing/ {',
   ]);
 });
@@ -267,7 +267,7 @@ test('nginx: covers for signed-in accounts, AniList\'s cover names only', { skip
     assert.equal((await ask('GET', '/airing/cover/large/bx5114.png', { token: 'bad' })).status, 401);
     assert.equal((await ask('POST', '/airing/cover/medium/bx5114.jpg', { token: 'good', body: '{}' })).status, 403);
     const asked = checks.length;
-    for (const p of ['/airing/cover/', '/airing/cover/small/bx1.jpg', '/airing/cover/medium/bx1.svg', '/airing/cover/medium/../x.jpg',
+    for (const p of ['/airing/cover/', '/airing/cover/tiny/bx1.jpg', '/airing/cover/medium/bx1.svg', '/airing/cover/medium/../x.jpg',
       '/airing/cover/medium/a%2Fb.jpg', '/airing/cover/medium/a.b.jpg', '/airing/cover/medium/' + 'a'.repeat(101) + '.jpg',
       '/airing/cover/medium/sub/x.jpg', '/airing/cover/medium/x.jpg.html']) {
       assert.equal((await ask('GET', p, { token: 'good' })).status, 404, p);

@@ -400,8 +400,12 @@ body.busy .hint-link::after { content: "Sync"; }
 .airing-sum { margin: 0 0 18px; }
 .airing-soon { color: var(--md-primary-text); }
 
-/* Seven framed columns, Monday to Sunday. */
-.airing-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 9px; align-items: start; }
+/* A framed band per day, Monday to Sunday: the day's name on the left, its shows across in as
+   many columns as fit, so titles have room. (TV mode: seven columns, below.) */
+.airing-grid { display: flex; flex-direction: column; gap: 9px; }
+.airing-grid > .airing-day { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); }
+.airing-grid > .airing-day > .airing-dayname { align-items: flex-start; padding: 9px; white-space: nowrap; border-bottom: 0; border-right: 1px solid var(--skin-line); }
+.airing-grid .airing-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
 .airing-day { min-width: 0; border: 1px solid var(--skin-line); background: var(--skin-panel); }
 .airing-dayname {
   display: flex;
@@ -425,7 +429,8 @@ body.busy .hint-link::after { content: "Sync"; }
 /* One episode: cover, title (two lines at most), episode and time, marks. */
 .airing-row {
   display: grid;
-  grid-template-columns: 33px minmax(0, 1fr);
+  grid-template-columns: 27px minmax(0, 1fr);
+  align-items: start;
   gap: 9px;
   width: 100%;
   padding: 6px;
@@ -439,7 +444,7 @@ body.busy .hint-link::after { content: "Sync"; }
 }
 .airing-row:hover { background: color-mix(in srgb, var(--c-text) 7%, transparent); }
 .airing-row.is-next { background: color-mix(in srgb, var(--md-primary) 16%, transparent); }
-.airing-cover { width: 33px; height: 45px; background: var(--c-steel) center / cover no-repeat; }
+.airing-cover { width: 27px; height: 38px; background: var(--c-steel) center / cover no-repeat; }
 .airing-text { min-width: 0; }
 .airing-title {
   display: -webkit-box;
@@ -502,6 +507,11 @@ body.busy .hint-link::after { content: "Sync"; }
 
 /* TV mode: bigger words and covers, and the row the remote is on lit like the menu's. */
 :root[data-tv="on"] .airing-dayname { font-size: 1.875rem; }
+/* TV mode: seven columns, so the remote's left and right step a day. */
+:root[data-tv="on"] .airing-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: start; }
+:root[data-tv="on"] .airing-grid > .airing-day { display: block; }
+:root[data-tv="on"] .airing-grid > .airing-day > .airing-dayname { align-items: baseline; padding: 6px 9px; border-right: 0; border-bottom: 1px solid var(--skin-line); }
+:root[data-tv="on"] .airing-grid .airing-rows { display: flex; }
 :root[data-tv="on"] .airing-row { grid-template-columns: 48px minmax(0, 1fr); gap: 12px; padding: 8px; }
 :root[data-tv="on"] .airing-cover { width: 48px; height: 66px; }
 :root[data-tv="on"] .airing-title { font-size: 1.25rem; }

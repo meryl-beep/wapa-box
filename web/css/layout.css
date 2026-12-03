@@ -375,6 +375,8 @@ body[data-page="search"] .search { display: flex; order: 3; flex: 1 1 100%; }
   margin: 0 auto;
   padding: 16px 16px 112px;   /* room for the bottom bar and snackbar */
 }
+/* The Airing week and the player use the whole width beside the menu. */
+.content:has(> .airing, > .player) { max-width: none; }
 
 /* ---------- Loading indicator: segmented bar ---------- */
 

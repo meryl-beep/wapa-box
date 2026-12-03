@@ -538,6 +538,16 @@ class SameAsNyaaJs(unittest.TestCase):
             self.assertEqual(A.uri_component(words), want, words)
 
 
+class Covers(unittest.TestCase):
+    def test_every_size_anilist_sends(self):
+        # AniList hands out small/ covers where medium was asked for (seen December 2026).
+        base = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/'
+        for size in ('small', 'medium', 'large'):
+            self.assertEqual(A.cover_path(base + size + '/b8687-bBnJMGnih4PT.jpg'), '/airing/cover/%s/b8687-bBnJMGnih4PT.jpg' % size)
+        for bad in (base + 'tiny/bx1.jpg', base + 'medium/bx1.svg', 'https://example.com/cover/medium/bx1.jpg', None, ''):
+            self.assertEqual(A.cover_path(bad), '')
+
+
 class Names(unittest.TestCase):
     def test_a_few_names_read_as_expected(self):
         self.assertEqual(A.nyaa_title('[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv'),

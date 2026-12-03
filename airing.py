@@ -111,7 +111,7 @@ NYAA_TRACKERS = (
     'udp://exodus.desync.com:6969/announce',
     'udp://tracker.torrent.eu.org:451/announce',
 )
-COVER = re.compile(r'https://s4\.anilist\.co/file/anilistcdn/media/anime/cover/(medium|large)/([A-Za-z0-9_-]{1,100}\.(?:jpg|jpeg|png|webp|gif))')
+COVER = re.compile(r'https://s4\.anilist\.co/file/anilistcdn/media/anime/cover/(small|medium|large)/([A-Za-z0-9_-]{1,100}\.(?:jpg|jpeg|png|webp|gif))')
 
 
 def now():
