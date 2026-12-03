@@ -1,7 +1,8 @@
 // Server tools, Drives tab (#/tools?drives, admintools.js): a drive plugged in or attached since
 // install, set up from here with no terminal. A new drive is erased and set up; a drive with files
 // can be used as it is. Either way the admin picks what it's for:
-//   media  More room for media: movies, shows and anime folders on it, added to the libraries.
+//   media  More room for media: movies, shows and anime folders on it. It waits until the media
+//          runs low, then takes over by itself (drives.sh check): new shows and movies go to it.
 //   move   Downloads and media move here: copied over, then put back at the same paths.
 // Like the rest of the page: admins with two-factor on, from home only, one action at a time, each
 // in the server tools' log. The work is in drives.sh on the server, through system-trigger.sh;
@@ -44,8 +45,10 @@ function driveDiskInfo(d) {
 // What a drive in use is for.
 function driveUseText(drive) {
   if (drive.use === 'move') return 'Downloads and media';
-  if (DRIVE_WINDOWS_FS.includes(drive.fstype)) return 'More room for media (a Windows drive)';
-  return 'More room for media';
+  const kind = DRIVE_WINDOWS_FS.includes(drive.fstype) ? 'More room for media (a Windows drive)' : 'More room for media';
+  if (drive.active) return `${kind}: in use, new shows and movies are saved here`;
+  if (drive.standby) return `${kind}: waiting, takes over when the media runs low`;
+  return kind;
 }
 // The words to type before a disk is erased.
 const driveEraseWords = disk => `erase ${disk}`;
@@ -132,8 +135,9 @@ function driveMount(page, ctx) {
           </div>`).join('') : '<p class="body-medium muted">No drives set up here yet.</p>'}
       </div>
       <p class="body-medium muted sys-note">
-        More room for media adds movies, shows and anime folders on the drive to Jellyfin's libraries (and Sonarr's and Radarr's),
-        so Files and Shares see them too. Downloads and media copies ${esc(data.downloads)} and ${esc(data.media)} onto the drive and puts
+        More room for media waits until the media runs low (under 50 GB or 5% free), then takes over by itself: new shows and movies
+        are saved on it, Sonarr moves the shows still airing to it, and its folders join Jellyfin's libraries once they have files.
+        Files and Shares see it from the start. Downloads and media copies ${esc(data.downloads)} and ${esc(data.media)} onto the drive and puts
         them back at the same paths; the old copies stay on the system disk until you free them.
       </p>`;
   }
@@ -166,7 +170,7 @@ function driveMount(page, ctx) {
         <fieldset class="drive-uses">
           <legend class="title-small">What's it for?</legend>
           <label class="drive-use"><input type="radio" name="use" value="media" checked>
-            <span><b>More room for media</b><br><span class="muted">New movies, shows and anime folders on it, added to the libraries. Downloads stay where they are.</span></span></label>
+            <span><b>More room for media</b><br><span class="muted">It waits, then takes over by itself when the media runs low: new shows and movies go to it. Downloads stay where they are.</span></span></label>
           <label class="drive-use"><input type="radio" name="use" value="move"${windows ? ' disabled' : ''}>
             <span><b>Move downloads and media here</b><br><span class="muted">${windows
               ? `A ${esc(part.fstype)} drive keeps no Linux permissions, so it can't hold downloads.`

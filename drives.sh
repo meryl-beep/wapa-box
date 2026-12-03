@@ -10,12 +10,22 @@
 #                                                uses a drive's filesystem as it is, keeping its files
 #   drives remove <name>                         stops using a drive (its files stay on it)
 #   drives free-old <name>                       deletes the old copies a move left on the system disk
+#   drives check                                 the 30-minute check (wapa-box-drivecheck.timer): a
+#                                                waiting drive takes over when the media runs low
 #
 # A drive is mounted at /srv/disks/<name>, by its filesystem's UUID in /etc/fstab, with nofail so
 # the server still starts when it's unplugged (a backup of fstab is kept first, and the new fstab
 # must pass findmnt --verify). Jellyfin and the other services wait for it at boot. Its use:
-#   media  More room for media: movies, shows and anime folders on it, added to Jellyfin's libraries
-#          (and Sonarr's and Radarr's root folders), so Files and Shares see them too.
+#   media  More room for media: movies, shows and anime folders on it. The drive waits: nothing
+#          saves to it, and its empty folders stay out of Jellyfin's libraries, until the media
+#          (wherever new shows and movies go now) has under DRIVE_SPILL_GB GB (50) or
+#          DRIVE_SPILL_PCT percent (5) free. Then, at the next check, it takes over: its folders
+#          become Sonarr's and Radarr's root folders and Jellyseerr's folders for new requests, and
+#          Sonarr moves the shows still airing onto it, so their next episodes have room. A folder
+#          goes into its Jellyfin library once it has files (an anime one once Shoko has found
+#          them): an empty folder in a library the Shoko plugin runs stops the plugin, and the
+#          library empties. A drive used as it is goes into the libraries at once for the folders
+#          that hold something.
 #   move   Downloads and media move here: DOWNLOAD_DIR and /srv/media are copied onto it in one go
 #          (rsync -aHAX, so hardlinks between them stay hardlinks), then bind-mounted back at the
 #          same paths, so nothing else changes. The services stop while it copies. The old copies
@@ -35,6 +45,7 @@
 #   WAPA_CONF WAPA_STATE WAPA_FSTAB WAPA_DISKS (the drives' folder) WAPA_MEDIA WAPA_SYSTEMD_ETC
 #   WAPA_JF WAPA_JF_KEY WAPA_ARR_DIR (where sonarr/ and radarr/ keep config.xml) WAPA_SCSI (sysfs)
 #   WAPA_TOOLS_LOG WAPA_ADMIN_LOCK WAPA_STAMP (the time in old copies' names)
+#   WAPA_SEERR_SETTINGS (Jellyseerr's settings.json, for its key)
 set -uo pipefail
 
 CONF=${WAPA_CONF:-/etc/wapa-box.conf}
@@ -77,6 +88,16 @@ need() {   # command, package
 DOWNLOADS=$(conf_get DOWNLOAD_DIR)
 DOWNLOADS=${DOWNLOADS:-/srv/downloads}
 DOWNLOADS=${DOWNLOADS%/}
+# When a waiting drive takes over: under this many GB, or this percent, free where media goes now.
+SPILL_GB=$(conf_get DRIVE_SPILL_GB)
+[[ $SPILL_GB =~ ^[0-9]{1,6}$ ]] || SPILL_GB=50
+SPILL_PCT=$(conf_get DRIVE_SPILL_PCT)
+[[ $SPILL_PCT =~ ^[0-9]{1,2}$ ]] || SPILL_PCT=5
+SEERR=$(conf_get SEERR_URL)
+SEERR=${SEERR:-http://127.0.0.1:5055}
+SEERR=${SEERR%/}
+read -r -a SEERR_SETTINGS <<<"${WAPA_SEERR_SETTINGS:-/var/lib/seerr/settings.json /var/lib/jellyseerr/settings.json}"
+SHOKOFIN=5216ccbf-d24a-4eb3-8a7e-7da4230b7052
 
 tools_log() {   # action, target, result
   local line
@@ -260,11 +281,60 @@ jf() {   # method, path, [JSON body]
     -H 'Content-Type: application/json' ${3:+--data-binary "$3"} "$JF$2"
 }
 uri() { jq -rn --arg s "$1" '$s | @uri'; }
-# A folder for each kind of library there is: movies, anime (a show library named for anime), shows.
+# Whether a folder holds any file (in it, or a few folders down).
+has_files() { [[ -n $(find "$1" -mindepth 1 -maxdepth 4 -type f -print -quit 2>/dev/null) ]]; }
+
+# Jellyfin's Shoko plugin: its settings, and Shoko's API with the address and key the plugin uses.
+shoko_cfg() { jf GET "/Plugins/$SHOKOFIN/Configuration" 2>/dev/null; }
+shoko() {   # method, path, [JSON body]
+  local cfg url key
+  cfg=$(shoko_cfg) || return 1
+  url=$(jq -r '.Url // empty' <<<"$cfg" 2>/dev/null)
+  key=$(jq -r '.ApiKey // empty' <<<"$cfg" 2>/dev/null)
+  [[ -n $url && -n $key ]] || return 1
+  curl -fsS --max-time 30 -X "$1" -H "apikey: $key" -H 'Content-Type: application/json' ${3:+--data-binary "$3"} "${url%/}$2"
+}
+# True once Shoko has found files in the folder. Until then Shoko is given it to watch (and to look
+# up on AniDB), and it waits out of the library: the Shoko plugin can't place a folder Shoko knows
+# nothing in.
+shoko_ready() {   # folder
+  local f=${1%/} folders n
+  folders=$(shoko GET /api/v3/ManagedFolder || shoko GET /api/v3/ImportFolder) || return 1
+  n=$(jq -r --arg p "$f" '[.[]? | select(((.Path // "") | rtrimstr("/")) == $p)][0]
+    | if . == null then "none" else (.Size // .FileCount // 0) end' <<<"$folders" 2>/dev/null)
+  if [[ $n == none ]]; then
+    if shoko POST /api/v3/ManagedFolder "$(jq -nc --arg n "$(basename -- "$(dirname -- "$f")") anime" --arg p "$f" \
+         '{Name: $n, Path: $p, WatchForNewFiles: true, DropFolderType: "None"}')" >/dev/null; then
+      say "Shoko watches $f now; it joins the anime library once Shoko has found its files."
+    else
+      say "Shoko wouldn't watch $f, so it stays out of the anime library for now."
+    fi
+    return 1
+  fi
+  [[ $n =~ ^[1-9][0-9]*$ ]]
+}
+# Takes a folder out of the Shoko plugin's own list of a library's folders. Jellyfin forgets a
+# folder by itself, but the plugin keeps it, and builds nothing while one of its folders is empty.
+shokofin_forget() {   # folder
+  local cfg
+  cfg=$(shoko_cfg) || return 0
+  jq -e --arg p "$1" '[.LibraryFolders[]?, .Libraries[]?.MediaFolders[]?] | any(.Path == $p)' <<<"$cfg" >/dev/null 2>&1 || return 0
+  if jf POST "/Plugins/$SHOKOFIN/Configuration" "$(jq -c --arg p "$1" '
+       (if (.LibraryFolders | type) == "array" then .LibraryFolders |= map(select(.Path != $p)) else . end)
+       | (if (.Libraries | type) == "array" then .Libraries |= map(if (.MediaFolders | type) == "array"
+           then .MediaFolders |= map(select(.Path != $p)) else . end) else . end)' <<<"$cfg")" >/dev/null; then
+    say "Jellyfin's Shoko plugin no longer looks in $1"
+  fi
+}
+
+# Puts the drive's folders that hold something into the Jellyfin library of their kind: movies,
+# anime (a show library named for anime), shows. Empty ones wait (see the top of this file); each
+# check tries again.
 add_to_libraries() {   # drive, its folder
-  local name=$1 top=$2 libs line lib type folder added=()
+  local name=$1 top=$2 libs lib type folder added=()
+  if id -u shoko >/dev/null 2>&1 && [[ -d $top/anime ]]; then setfacl -m u:shoko:rX -m d:u:shoko:rX -- "$top/anime"; fi
   if ! libs=$(jf GET /Library/VirtualFolders); then
-    say "Jellyfin didn't answer (or wapa-box has no key for it), so add the folders to its libraries by hand."
+    say "Jellyfin didn't answer (or wapa-box has no key for it), so the drive's folders join its libraries at a later check."
     return 0
   fi
   while IFS=$'\t' read -r lib type; do
@@ -273,7 +343,12 @@ add_to_libraries() {   # drive, its folder
       tvshows) if [[ ${lib,,} == *anime* ]]; then folder=anime; else folder=shows; fi ;;
       *) continue ;;
     esac
-    new_folder "$top/$folder" || continue
+    [[ -d $top/$folder ]] && has_files "$top/$folder" || continue
+    settings | jq -e --arg n "$name" --arg l "$lib" --arg p "$top/$folder" \
+      'any(.[$n].libraries[]?; .library == $l and .path == $p)' >/dev/null && continue
+    if [[ $folder == anime ]] && shoko_cfg | jq -e '(.ApiKey // "") != ""' >/dev/null 2>&1; then
+      shoko_ready "$top/$folder" || continue
+    fi
     if jf POST "/Library/VirtualFolders/Paths?refreshLibrary=true" \
          "$(jq -nc --arg n "$lib" --arg p "$top/$folder" '{Name: $n, PathInfo: {Path: $p}}')" >/dev/null; then
       added+=("$(jq -nc --arg l "$lib" --arg p "$top/$folder" '{library: $l, path: $p}')")
@@ -282,18 +357,22 @@ add_to_libraries() {   # drive, its folder
       say "Jellyfin wouldn't add $top/$folder to $lib."
     fi
   done < <(jq -r '.[] | [.Name, (.CollectionType // "")] | @tsv' <<<"$libs")
-  if id -u shoko >/dev/null 2>&1 && [[ -d $top/anime ]]; then setfacl -m u:shoko:rX -m d:u:shoko:rX -- "$top/anime"; fi
-  set_drive "$name" "$(printf '%s\n' "${added[@]}" | jq -sc '{libraries: .}')"
+  (( ${#added[@]} )) || return 0
+  settings | jq -c --arg n "$name" --argjson add "$(printf '%s\n' "${added[@]}" | jq -sc .)" \
+    '.[$n].libraries = ((.[$n].libraries // []) + $add)' | save_settings
+}
+unlist() {   # library, folder
+  if jf DELETE "/Library/VirtualFolders/Paths?name=$(uri "$1")&path=$(uri "$2")&refreshLibrary=true" >/dev/null; then
+    say "Took $2 out of Jellyfin's $1 library"
+  else
+    say "Jellyfin wouldn't take $2 out of $1; do that in Jellyfin."
+  fi
+  shokofin_forget "$2"
 }
 remove_from_libraries() {   # drive
   local lib p
   while IFS=$'\t' read -r lib p; do
-    [[ -n $lib ]] || continue
-    if jf DELETE "/Library/VirtualFolders/Paths?name=$(uri "$lib")&path=$(uri "$p")&refreshLibrary=true" >/dev/null; then
-      say "Took $p out of Jellyfin's $lib library"
-    else
-      say "Jellyfin wouldn't take $p out of $lib; do that in Jellyfin."
-    fi
+    [[ -n $lib ]] && unlist "$lib" "$p"
   done < <(settings | jq -r --arg n "$1" '.[$n].libraries[]? | [.library, .path] | @tsv')
 }
 arr() {   # app (sonarr|radarr), method, path, [JSON body]
@@ -330,6 +409,125 @@ remove_arr_roots() {   # drive
     id=$(arr "$app" GET /rootfolder | jq -r --arg p "$p" '.[] | select(.path == $p or .path == ($p + "/")) | .id' | head -n 1)
     [[ $id =~ ^[0-9]+$ ]] && arr "$app" DELETE "/rootfolder/$id" >/dev/null && say "Took $p out of ${app^}'s root folders"
   done < <(settings | jq -r --arg n "$1" '.[$n].arr[]? | [.app, .path] | @tsv')
+}
+
+# ---------- Taking over when the media runs low ----------
+
+seerr() {   # method, path, [JSON body]
+  local key='' f
+  for f in "${SEERR_SETTINGS[@]}"; do
+    key=$(jq -r '.main.apiKey // empty' "$f" 2>/dev/null) && [[ -n $key ]] && break
+  done
+  [[ -n $key ]] || return 1
+  curl -fsS --max-time 30 -X "$1" -H "X-Api-Key: $key" -H 'Content-Type: application/json' ${3:+--data-binary "$3"} "$SEERR/api/v1$2"
+}
+# Jellyseerr's requests for new shows, anime and movies go to the drive's folders.
+seerr_folders() {   # drive's folder
+  local top=$1 app list s id body
+  for app in sonarr radarr; do
+    list=$(seerr GET "/settings/$app") || continue
+    while IFS= read -r s; do
+      id=$(jq -r '.id' <<<"$s")
+      [[ $id =~ ^[0-9]+$ ]] || continue
+      if [[ $app == sonarr ]]; then
+        body=$(jq -c --arg s "$top/shows" --arg a "$top/anime" '.activeDirectory = $s | .activeAnimeDirectory = $a' <<<"$s")
+      else
+        body=$(jq -c --arg m "$top/movies" '.activeDirectory = $m' <<<"$s")
+      fi
+      if seerr PUT "/settings/$app/$id" "$body" >/dev/null; then
+        say "Jellyseerr's requests through ${app^} are saved to $top now"
+      else
+        say "Jellyseerr didn't take $top for ${app^}; pick it in Jellyseerr under Settings → Services."
+      fi
+    done < <(jq -c '.[]? | select(.is4k != true)' <<<"$list")
+  done
+}
+# Sonarr moves the shows still airing from the full media to the drive: their next episodes need
+# the room. Ended shows stay where they are.
+move_airing() {   # drive's folder, where media went until now
+  local top=$1 full=${2%/} series kind ids
+  series=$(arr sonarr GET /series) || return 0
+  for kind in anime shows; do
+    ids=$(jq -c --arg f "$full/" --arg k "$kind" '[.[]? | select(.status != "ended" and ((.path // "") | startswith($f))
+      and ((.seriesType == "anime") == ($k == "anime"))) | .id]' <<<"$series" 2>/dev/null) || continue
+    [[ $ids != '[]' ]] || continue
+    if arr sonarr PUT /series/editor "$(jq -nc --argjson i "$ids" --arg r "$top/$kind" '{seriesIds: $i, rootFolderPath: $r, moveFiles: true}')" >/dev/null; then
+      say "Sonarr is moving $(jq length <<<"$ids") airing $([[ $kind == anime ]] && echo anime || echo show)$( (( $(jq length <<<"$ids") == 1 )) || echo s) to $top/$kind"
+    else
+      say "Sonarr wouldn't move the airing $kind to $top/$kind."
+    fi
+  done
+}
+# Whether the filesystem a folder is on is low on room.
+low_room() {   # folder
+  local size free
+  read -r size free < <(df -B1 --output=size,avail -- "$1" 2>/dev/null | tail -n 1)
+  [[ $size =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] || return 1
+  (( free < SPILL_GB * 1000000000 || free * 100 < size * SPILL_PCT ))
+}
+# Where new shows and movies go now: the drive that took over last, or else the media folder.
+current() {
+  settings | jq -r --arg m "$MEDIA" --arg d "$DISKS" \
+    '[to_entries[] | select(.value.active == true)] | sort_by(.value.since) | last | if . == null then $m else $d + "/" + .key end'
+}
+take_over() {   # drive, where media went until now
+  local name=$1 full=$2 top=$DISKS/$1 f
+  say "$full has under ${SPILL_GB} GB or ${SPILL_PCT}% free, so $name takes over"
+  DRIVE_FS=$(drive_get "$name" fstype)
+  for f in movies shows anime; do [[ -d $top/$f ]] || new_folder "$top/$f"; done
+  add_arr_roots "$name" "$top"
+  seerr_folders "$top"
+  move_airing "$top" "$full"
+  set_drive "$name" "$(jq -nc --arg t "$(date -Is)" --arg f "$full" '{standby: false, active: true, since: $t, from: $f}')"
+  add_to_libraries "$name" "$top"
+  tools_log takeover "$name" "from $full"
+  systemctl start wapa-box-diskhealth.service 2>/dev/null
+}
+# A drive set up for media before drives waited: its empty folders come out of the libraries and
+# the root folders (the ones with files stay), and it waits like a new one.
+to_standby() {   # drive
+  local name=$1 lib p app keep_libs='[]' keep_arr='[]' id
+  while IFS=$'\t' read -r lib p; do
+    [[ -n $lib ]] || continue
+    if has_files "$p"; then
+      keep_libs=$(jq -c --arg l "$lib" --arg p "$p" '. + [{library: $l, path: $p}]' <<<"$keep_libs")
+    else
+      unlist "$lib" "$p"
+    fi
+  done < <(settings | jq -r --arg n "$name" '.[$n].libraries[]? | [.library, .path] | @tsv')
+  while IFS=$'\t' read -r app p; do
+    [[ -n $app ]] || continue
+    id=$(arr "$app" GET /rootfolder | jq -r --arg p "$p" '.[] | select(.path == $p or .path == ($p + "/")) | .id' | head -n 1)
+    if ! has_files "$p" && [[ $id =~ ^[0-9]+$ ]] && arr "$app" DELETE "/rootfolder/$id" >/dev/null; then
+      say "Took $p out of ${app^}'s root folders"
+    else
+      keep_arr=$(jq -c --arg a "$app" --arg p "$p" '. + [{app: $a, path: $p}]' <<<"$keep_arr")
+    fi
+  done < <(settings | jq -r --arg n "$name" '.[$n].arr[]? | [.app, .path] | @tsv')
+  settings | jq -c --arg n "$name" --argjson l "$keep_libs" --argjson a "$keep_arr" \
+    '.[$n] += {libraries: $l, arr: $a, standby: true}' | save_settings
+  say "$name waits now, and takes over when the media runs low"
+}
+# The 30-minute check: older drives wait, folders that got files join their libraries, and when
+# the media runs low, the first waiting drive with room takes over.
+check() {
+  exec 8>"$ADMIN_LOCK"
+  flock -n 8 || { say "A server tool action is running; the drives are checked next time."; return 0; }
+  local name now
+  while IFS= read -r name; do
+    mountpoint -q -- "$DISKS/$name" 2>/dev/null || continue
+    if [[ -z $(settings | jq -r --arg n "$name" '.[$n] | (.standby // .active // empty) | tostring') ]]; then to_standby "$name"; fi
+    add_to_libraries "$name" "$DISKS/$name"
+  done < <(settings | jq -r 'to_entries[] | select(.value.use == "media") | .key')
+  now=$(current)
+  low_room "$now" || return 0
+  while IFS= read -r name; do
+    mountpoint -q -- "$DISKS/$name" 2>/dev/null || continue
+    low_room "$DISKS/$name" && continue
+    take_over "$name" "$now"
+    return 0
+  done < <(settings | jq -r 'to_entries[] | select(.value.use == "media" and .value.standby == true) | .key' | sort)
+  say "$now is low on room, and no drive is waiting to take over."
 }
 
 # ---------- Mounting ----------
@@ -443,8 +641,12 @@ use_drive() {   # name, use, filesystem
   DRIVE_FS=$3
   case $2 in
     media)
+      local f
+      for f in movies shows anime; do new_folder "$DISKS/$1/$f" || say "Couldn't make $DISKS/$1/$f."; done
+      set_drive "$1" '{"standby": true}'
+      # A drive with films or shows on it already: those folders go into the libraries now.
       add_to_libraries "$1" "$DISKS/$1"
-      add_arr_roots "$1" "$DISKS/$1" ;;
+      say "$DISKS/$1 waits until $(current) runs low on room (under ${SPILL_GB} GB or ${SPILL_PCT}% free), then new shows and movies go to it by themselves" ;;
     move)
       in_list "$3" "${LINUX_FS[@]}" || { say "Downloads need a drive that keeps Linux permissions (ext4, btrfs, xfs)."; return 1; }
       move_here "$1" || return 1 ;;
@@ -509,6 +711,9 @@ adopt() {   # partition (or a disk with a filesystem on it), key, name, use
 remove() {   # name
   local name=$1 m
   [[ $name =~ $NAME_RE && -n $(settings | jq -r --arg n "$name" '.[$n] // empty') ]] || die "There's no drive called $name."
+  if [[ $(drive_get "$name" active) == true ]]; then
+    die "New shows and movies are saved on $name now, and Sonarr moved airing shows to it. It can't simply be taken away: move them off it in Sonarr and Radarr first."
+  fi
   if [[ -n $(drive_get "$name" moved) ]]; then
     die "Downloads and media live on $name now. Moving them back isn't offered here: copy them back by hand first (https://github.com/meryl-beep/wapa-box/wiki/Server-tools#adding-a-drive-server-tools says how)."
   fi
@@ -551,5 +756,6 @@ case $cmd in
   adopt) (( $# == 4 )) || die "drives adopt <partition> <key> <name> <media|move>"; adopt "$@" ;;
   remove) (( $# == 1 )) || die "drives remove <name>"; remove "$1" ;;
   free-old) (( $# == 1 )) || die "drives free-old <name>"; free_old "$1" ;;
-  *) die "drives list | scan | setup | adopt | remove | free-old" ;;
+  check) check ;;
+  *) die "drives list | scan | setup | adopt | remove | free-old | check" ;;
 esac

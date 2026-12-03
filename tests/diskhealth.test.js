@@ -339,6 +339,21 @@ test('diskhealth.sh: each disk has its partitions and a state, and a drive not i
   assert.deepEqual(again.warnings.filter(w => w.kind === 'drive').map(w => w.since), drive.map(w => w.since));
 });
 
+test('diskhealth.sh: a drive that took over when the media ran low is news, for a week', { skip: !shellOk }, async () => {
+  const sb = sandbox();
+  fs.writeFileSync(path.join(sb.dir, 'drives.json'), JSON.stringify({
+    big: { use: 'media', active: true, standby: false, since: '2026-12-02T09:00:00+01:00', from: '/srv/media' },
+    spare: { use: 'media', standby: true },
+  }));
+  const { code, out, report: r } = await runScript(sb);
+  assert.equal(code, 0, out);
+  const t = r.warnings.filter(w => w.kind === 'takeover');
+  assert.deepEqual(t.map(w => [w.id, w.target, w.since]), [['takeover:big', 'big', '2026-12-02T09:00:00+01:00']]);
+  assert.match(t[0].text, /^\/srv\/media ran low on room, so the drive big took over: new shows and movies are saved on it/);
+  const { report: later } = await runScript(sb, { now: '2026-12-10T10:00:00+01:00' });
+  assert.equal(later.warnings.filter(w => w.kind === 'takeover').length, 0, 'old news after a week');
+});
+
 test('no temporary folder: the last report is kept and the run fails', { skip: !shellOk }, async () => {
   const sb = sandbox();
   const { report: before } = await runScript(sb);
@@ -363,7 +378,7 @@ test('diskhealth.sh and install.sh: installed with a timer, smartmontools, and t
   assert.match(unit, /^ProtectSystem=strict$/m);
   assert.match(unit, /^PrivateTmp=yes$/m, 'a private /tmp');
   assert.match(install, /OnBootSec=3min\nOnUnitActiveSec=30min/);
-  assert.match(install, /services\+=\(wapa-box-diskhealth\.timer\)/);
+  assert.match(install, /services\+=\(wapa-box-diskhealth\.timer[ )]/);
   assert.match(install, /disable --now wapa-box-diskhealth\.timer[\s\S]*\/var\/lib\/wapa-box\/disks\.json/, '--uninstall removes it');
   for (const k of ['DISK_WARN_PCT', 'DISK_WARN_GB']) {
     assert.match(install, new RegExp(`${k}=\\$\\{${k}:-\\$\\(saved ${k}\\)\\}`), `${k} is read back`);

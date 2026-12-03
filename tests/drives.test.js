@@ -50,6 +50,8 @@ test('what each kind of disk offers: only blank and unmounted ones can be set up
   assert.deepEqual(files.adopt.map(p => p.name), ['sdf1'], 'only filesystems wapa-box can use as they are');
   assert.equal(driveUseText({ use: 'move' }), 'Downloads and media');
   assert.match(driveUseText({ use: 'media', fstype: 'exfat' }), /Windows/);
+  assert.match(driveUseText({ use: 'media', fstype: 'ext4', standby: true }), /waiting, takes over when the media runs low/);
+  assert.match(driveUseText({ use: 'media', fstype: 'ext4', active: true, standby: false }), /in use, new shows and movies are saved here/);
 });
 
 // ---------- A scratch server with stand-in commands ----------
@@ -75,19 +77,30 @@ cat "$f" 2>/dev/null; exit 0`);
   stub('getent', '[[ $1 == group && $2 == media ]] && { echo "media:x:990:"; exit 0; }\nexit 2');
   stub('systemd-escape', 'p=${@: -1}; p=${p#/}; echo "${p//\\//-}.mount"');
   // Mounts: a list of mounted folders in fx/mounted.
-  stub('mount', 'printf \'%s\\n\' "${@: -1}" >> "$FX/mounted"; exit "$(cat "$FX/mount.rc" 2>/dev/null || echo 0)"');
+  // What a drive holds already is in fx/onmount/<its folder's name>, and shows up when it's mounted.
+  stub('mount', 'printf \'%s\\n\' "${@: -1}" >> "$FX/mounted"; m=${@: -1}; [[ -d $FX/onmount/${m##*/} ]] && cp -r "$FX/onmount/${m##*/}/." "$m/"\nexit "$(cat "$FX/mount.rc" 2>/dev/null || echo 0)"');
   stub('umount', 'grep -vx -- "${@: -1}" "$FX/mounted" > "$FX/mounted.new"; mv "$FX/mounted.new" "$FX/mounted"; exit 0');
   stub('mountpoint', 'grep -qx -- "${@: -1}" "$FX/mounted" 2>/dev/null');
-  stub('df', `if [[ $* == *size,avail* ]]; then printf 'Size Avail\\n%s %s\\n' 2000000000000 "$(cat "$FX/free")"; else printf 'Avail\\n%s\\n' "$(cat "$FX/free")"; fi`);
+  // df: fx/free, or fx/free.<folder's name> for that folder (the media, or a drive).
+  stub('df', `f=$FX/free; [[ -f $FX/free.$(basename -- "\${@: -1}") ]] && f=$FX/free.$(basename -- "\${@: -1}")
+if [[ $* == *size,avail* ]]; then printf 'Size Avail\\n%s %s\\n' 2000000000000 "$(cat "$f")"; else printf 'Avail\\n%s\\n' "$(cat "$f")"; fi`);
   stub('du', 'for p in "${@:3}"; do printf "%s\\t%s\\n" "$(cat "$FX/du" 2>/dev/null || echo 1000)" "$p"; done');
   stub('rsync', 'exit "$(cat "$FX/rsync.rc" 2>/dev/null || echo 0)"');
   stub('pacman', 'exit 0');
   // systemctl: Jellyfin and Transmission are there and running; the disk check starts fine.
   stub('systemctl', 'case "$1 $2" in "cat jellyfin.service"|"cat transmission.service") exit 0 ;; "cat "*) exit 1 ;; "is-active --quiet") [[ $3 == jellyfin.service || $3 == transmission.service ]]; exit ;; esac\nexit 0');
-  // curl: Jellyfin's libraries, and Sonarr's root folders; everything else answers {}.
-  stub('curl', `url=\${@: -1}; case $url in
+  // curl: Jellyfin's libraries, Sonarr's root folders and series, the Shoko plugin's settings
+  // (fx/shokofin.json; none: the plugin isn't there), Shoko's folders and Jellyseerr's servers;
+  // everything else answers {}. A missing answer fails, as curl -f does.
+  stub('curl', `url=\${@: -1}; get=false; [[ $* == *"-X GET "* ]] && get=true
+ans() { cat "$FX/$1" 2>/dev/null || exit 22; }
+case $url in
   */Library/VirtualFolders) echo '[{"Name":"Movies","CollectionType":"movies"},{"Name":"Shows","CollectionType":"tvshows"},{"Name":"Anime","CollectionType":"tvshows"},{"Name":"Music","CollectionType":"music"}]' ;;
-  */api/v3/rootfolder) [[ $* == *" GET "* ]] && cat "$FX/roots.json" 2>/dev/null || echo '{}' ;;
+  */api/v3/rootfolder) $get && cat "$FX/roots.json" 2>/dev/null || echo '{}' ;;
+  */api/v3/series) ans series.json ;;
+  */Plugins/*/Configuration) if $get; then ans shokofin.json; else echo; fi ;;
+  http://shoko/api/v3/ManagedFolder) if $get; then ans shoko-folders.json; else echo '{}'; fi ;;
+  */api/v1/settings/sonarr|*/api/v1/settings/radarr) $get && ans "seerr-\${url##*/}.json" || echo '{}' ;;
   *) echo '{}' ;; esac`);
   const fstab = path.join(dir, 'fstab');
   fs.writeFileSync(fstab, 'UUID=aaaa-root\t/\text4\trw,relatime\t0 1\nUUID=BBBB\t/boot\tvfat\trw\t0 2\n');
@@ -188,7 +201,7 @@ test('setup refuses a wrong key, a mounted disk, a disk in fstab, a partition, a
 
 // ---------- drives.sh: setting up, using as it is ----------
 
-test('setup: erases, one GPT partition, ext4, mounted by UUID with nofail, folders added to the libraries', { skip: !shellOk }, async () => {
+test('setup: erases, one GPT partition, ext4, mounted by UUID with nofail; for media it waits, out of the libraries', { skip: !shellOk }, async () => {
   const sb = sandbox();
   fs.mkdirSync(path.join(sb.dir, 'arr', 'sonarr'), { recursive: true });
   fs.writeFileSync(path.join(sb.dir, 'arr', 'sonarr', 'config.xml'), '<Config><Port>8989</Port><ApiKey>sonarrkey</ApiKey></Config>');
@@ -203,19 +216,19 @@ test('setup: erases, one GPT partition, ext4, mounted by UUID with nofail, folde
   assert.match(sb.fstabNow(), new RegExp(`^# wapa-box drive: big\\nUUID=1111-2222-3333\\t${disks}/big\\text4\\tdefaults,noatime,nofail,x-systemd.device-timeout=10s\\t0\\t2$`, 'm'));
   assert.ok(fs.existsSync(`${sb.fstab}.wapa-box.bak`), 'fstab was backed up first');
   assert.match(fs.readFileSync(path.join(sb.fx, 'mounted'), 'utf8'), new RegExp(`^${disks}/big$`, 'm'));
-  // Folders for Movies, Shows and Anime (not Music), each added to its library, and Sonarr's two.
+  // Folders for movies, shows and anime, but empty ones stay out of the libraries (an empty folder
+  // stops the Shoko plugin), and nothing is saved to the drive yet: it waits.
   for (const f of ['movies', 'shows', 'anime']) assert.ok(fs.existsSync(path.join(disks, 'big', f)), f);
   const curl = sb.read('curl.log');
-  assert.match(curl, /"Name":"Movies","PathInfo":\{"Path":"[^"]*\/big\/movies"\}/);
-  assert.match(curl, /"Name":"Anime","PathInfo":\{"Path":"[^"]*\/big\/anime"\}/);
-  assert.match(curl, /"Name":"Shows","PathInfo":\{"Path":"[^"]*\/big\/shows"\}/);
-  assert.doesNotMatch(curl, /Music/);
-  assert.match(curl, /X-Api-Key: sonarrkey[^\n]*"path":"[^"]*\/big\/shows"[^\n]*http:\/\/127\.0\.0\.1:8989\/api\/v3\/rootfolder/);
+  assert.doesNotMatch(curl, /PathInfo/);
+  assert.doesNotMatch(curl, /rootfolder/);
+  assert.match(r.out, /waits until [^\n]*media runs low on room \(under 50 GB or 5% free\)/);
   const s = sb.settings().big;
   assert.equal(s.use, 'media');
   assert.equal(s.uuid, '1111-2222-3333');
   assert.equal(s.key, NEW_KEY);
-  assert.deepEqual(s.libraries.map(l => l.library).sort(), ['Anime', 'Movies', 'Shows']);
+  assert.equal(s.standby, true);
+  assert.equal(s.libraries, undefined);
   // Jellyfin (and Transmission) wait for the drive at boot.
   const dropin = fs.readFileSync(path.join(sb.dir, 'systemd', 'system', 'jellyfin.service.d', 'wapa-box-drives.conf'), 'utf8');
   assert.match(dropin, /^Wants=.*-big\.mount$/m);
@@ -243,12 +256,16 @@ test('adopt: an NTFS drive is used as it is, for media only, with permissions fr
   assert.match(r.all, /keep no Linux permissions, so they can hold media but not downloads/);
   r = await drives(sb, ['adopt', 'sdc1', NEW_KEY, 'films', 'media']);
   assert.match(r.all, /isn't the disk the page showed/, "the key is the disk's, checked through the partition");
+  // The drive has films on it already (and no shows).
+  fs.mkdirSync(path.join(sb.fx, 'onmount', 'films', 'movies', 'Heat (1995)'), { recursive: true });
+  fs.writeFileSync(path.join(sb.fx, 'onmount', 'films', 'movies', 'Heat (1995)', 'Heat (1995).mkv'), 'x');
   r = await drives(sb, ['adopt', 'sdc1', OLD_KEY, 'films', 'media']);
   assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(sb.read('curl.log'), /"Name":"Shows","PathInfo"/, 'its empty shows folder waits');
   assert.equal(sb.read('wipefs.log') + sb.read('mkfs.ext4.log') + sb.read('sfdisk.log'), '', 'nothing erased');
   assert.match(sb.fstabNow(), /^UUID=1111-2222-3333\t[^\t]*\/films\tntfs3\tdefaults,noatime,nofail,x-systemd\.device-timeout=10s,uid=\d+,gid=990,umask=002\t0\t0$/m);
   assert.equal(sb.read('chgrp.log'), '', "an NTFS drive's folders aren't changed: its mount options decide");
-  assert.match(sb.read('curl.log'), /"Name":"Movies","PathInfo":\{"Path":"[^"]*\/films\/movies"\}/, 'and its folders still reach the libraries');
+  assert.match(sb.read('curl.log'), /"Name":"Movies","PathInfo":\{"Path":"[^"]*\/films\/movies"\}/, 'its films reach the library at once');
   assert.equal(sb.settings().films.erased, false);
   assert.equal(sb.settings().films.partition, 'sdc1');
 });
@@ -316,6 +333,11 @@ test('remove: out of the libraries and root folders, unmounted, its fstab lines 
   assert.equal((await drives(sb, ['setup', 'sdb', NEW_KEY, 'big', 'ext4', 'media'])).code, 0);
   const top = path.join(sb.env.WAPA_DISKS, 'big');
   fs.writeFileSync(path.join(sb.fx, 'roots.json'), JSON.stringify([{ id: 4, path: '/srv/media/movies' }, { id: 7, path: `${top}/movies` }]));
+  // As if its movies folder had joined the library and Radarr's root folders (it had films).
+  const st = path.join(sb.dir, 'state', 'drives.json');
+  const all = JSON.parse(fs.readFileSync(st, 'utf8'));
+  Object.assign(all.big, { libraries: [{ library: 'Movies', path: `${top}/movies` }], arr: [{ app: 'radarr', path: `${top}/movies` }] });
+  fs.writeFileSync(st, JSON.stringify(all));
   fs.appendFileSync(sb.fstab, 'UUID=other\t/mnt/mine\text4\tdefaults\t0 2\n');
   const r = await drives(sb, ['remove', 'big']);
   assert.equal(r.code, 0, r.all);
@@ -329,6 +351,138 @@ test('remove: out of the libraries and root folders, unmounted, its fstab lines 
   assert.match(sb.fstabNow(), /^UUID=aaaa-root\t\/\t/m);
   assert.doesNotMatch(fs.readFileSync(path.join(sb.fx, 'mounted'), 'utf8'), /big/);
   assert.deepEqual(sb.settings(), {});
+});
+
+// ---------- drives.sh check: a waiting drive takes over when the media runs low ----------
+
+// A media drive called big, set up and waiting, with Sonarr, Radarr and Jellyseerr here.
+async function waitingDrive(sb) {
+  for (const [app, port] of [['sonarr', 8989], ['radarr', 7878]]) {
+    fs.mkdirSync(path.join(sb.dir, 'arr', app), { recursive: true });
+    fs.writeFileSync(path.join(sb.dir, 'arr', app, 'config.xml'), `<Config><Port>${port}</Port><ApiKey>${app}key</ApiKey></Config>`);
+  }
+  const seerr = path.join(sb.dir, 'seerr.json');
+  fs.writeFileSync(seerr, JSON.stringify({ main: { apiKey: 'seerrkey' } }));
+  sb.env.WAPA_SEERR_SETTINGS = seerr;
+  assert.equal((await drives(sb, ['setup', 'sdb', NEW_KEY, 'big', 'ext4', 'media'])).code, 0);
+  fs.writeFileSync(path.join(sb.log, 'curl.log'), '');
+  return path.join(sb.env.WAPA_DISKS, 'big');
+}
+
+test('check: with room to spare, a waiting drive keeps waiting and nothing is saved to it', { skip: !shellOk }, async () => {
+  const sb = sandbox();
+  await waitingDrive(sb);
+  const r = await drives(sb, ['check']);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(sb.read('curl.log').match(/rootfolder|series|settings\/sonarr|PathInfo/g), null);
+  assert.equal(sb.settings().big.standby, true);
+});
+
+test('check: when the media runs low, the drive takes over: root folders, Jellyseerr, airing shows moved, a notice', { skip: !shellOk }, async () => {
+  const sb = sandbox();
+  const top = await waitingDrive(sb);
+  const media = sb.env.WAPA_MEDIA;
+  fs.writeFileSync(path.join(sb.fx, 'free.media'), '40000000000');   // 40 GB of 2 TB: under 50 GB
+  fs.writeFileSync(path.join(sb.fx, 'series.json'), JSON.stringify([
+    { id: 1, status: 'continuing', seriesType: 'anime', path: `${media}/anime/Frieren` },
+    { id: 2, status: 'continuing', seriesType: 'standard', path: `${media}/shows/Severance` },
+    { id: 3, status: 'ended', seriesType: 'anime', path: `${media}/anime/Cowboy Bebop` },
+    { id: 4, status: 'upcoming', seriesType: 'anime', path: `${media}/anime/Dandadan` },
+  ]));
+  fs.writeFileSync(path.join(sb.fx, 'seerr-sonarr.json'), JSON.stringify([{ id: 0, is4k: false, name: 'Sonarr', activeDirectory: `${media}/shows`, activeAnimeDirectory: `${media}/anime` }]));
+  fs.writeFileSync(path.join(sb.fx, 'seerr-radarr.json'), JSON.stringify([{ id: 0, is4k: false, name: 'Radarr', activeDirectory: `${media}/movies` }]));
+  const r = await drives(sb, ['check']);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /has under 50 GB or 5% free, so big takes over/);
+  const curl = sb.read('curl.log');
+  for (const [key, folder, port] of [['sonarrkey', 'shows', 8989], ['sonarrkey', 'anime', 8989], ['radarrkey', 'movies', 7878]]) {
+    assert.match(curl, new RegExp(`X-Api-Key: ${key}[^\\n]*"path":"[^"]*/big/${folder}"[^\\n]*:${port}/api/v3/rootfolder`), folder);
+  }
+  // Jellyseerr's requests are saved on the drive now.
+  assert.match(curl, new RegExp(`-X PUT [^\\n]*X-Api-Key: seerrkey[^\\n]*"activeDirectory":"${top}/shows","activeAnimeDirectory":"${top}/anime"[^\\n]*/api/v1/settings/sonarr/0$`, 'm'));
+  assert.match(curl, new RegExp(`-X PUT [^\\n]*"activeDirectory":"${top}/movies"[^\\n]*/api/v1/settings/radarr/0$`, 'm'));
+  // Airing anime (and the upcoming one) and the airing show move, each to its folder; ended ones stay.
+  assert.match(curl, new RegExp(`-X PUT [^\\n]*\\{"seriesIds":\\[1,4\\],"rootFolderPath":"${top}/anime","moveFiles":true\\}[^\\n]*/api/v3/series/editor`));
+  assert.match(curl, new RegExp(`-X PUT [^\\n]*\\{"seriesIds":\\[2\\],"rootFolderPath":"${top}/shows","moveFiles":true\\}`));
+  assert.doesNotMatch(curl, /"seriesIds":\[[^\]]*3/);
+  // Its folders are still empty, so they still wait out of the libraries.
+  assert.doesNotMatch(curl, /PathInfo/);
+  const s = sb.settings().big;
+  assert.equal(s.active, true);
+  assert.equal(s.standby, false);
+  assert.equal(s.from, media);
+  assert.match(sb.read('systemctl.log'), /^start wapa-box-diskhealth\.service$/m, 'the disk report (and the bell) hears of it');
+  assert.match(sb.toolsLog(), /\ttakeover\tbig\tfrom /);
+  // Later checks: new shows go to the drive, so it's what has to run low next; and it can't simply be removed.
+  fs.writeFileSync(path.join(sb.log, 'curl.log'), '');
+  assert.equal((await drives(sb, ['check'])).code, 0);
+  assert.doesNotMatch(sb.read('curl.log'), /series\/editor/, 'the media is still low, but the drive has taken over already');
+  const rm = await drives(sb, ['remove', 'big']);
+  assert.notEqual(rm.code, 0);
+  assert.match(rm.all, /New shows and movies are saved on big now/);
+});
+
+test('check: a folder joins its library once it has files; an anime one once Shoko has found them', { skip: !shellOk }, async () => {
+  const sb = sandbox();
+  const top = await waitingDrive(sb);
+  fs.writeFileSync(path.join(sb.fx, 'shokofin.json'), JSON.stringify({ Url: 'http://shoko', ApiKey: 'shokokey', LibraryFolders: [] }));
+  fs.writeFileSync(path.join(sb.fx, 'shoko-folders.json'), JSON.stringify([{ ID: 1, Path: '/srv/media/anime', Size: 182 }]));
+  for (const f of ['shows/Severance/Season 01/Severance - S01E01.mkv', 'anime/Frieren/Season 01/Frieren - S01E01.mkv']) {
+    fs.mkdirSync(path.join(top, path.dirname(f)), { recursive: true });
+    fs.writeFileSync(path.join(top, f), 'x');
+  }
+  let r = await drives(sb, ['check']);
+  assert.equal(r.code, 0, r.all);
+  let curl = sb.read('curl.log');
+  assert.match(curl, /"Name":"Shows","PathInfo":\{"Path":"[^"]*\/big\/shows"\}/);
+  assert.doesNotMatch(curl, /"Name":"Anime","PathInfo"/, 'Shoko knows nothing in it yet');
+  assert.doesNotMatch(curl, /"Name":"Movies","PathInfo"/, 'still empty');
+  assert.match(curl, new RegExp(`-X POST -H apikey: shokokey[^\\n]*"Path":"${top}/anime"[^\\n]*http://shoko/api/v3/ManagedFolder`));
+  assert.match(r.out, /Shoko watches [^\n]*\/big\/anime now/);
+  // Shoko found the files: the anime folder joins, and the shows one isn't added twice.
+  fs.writeFileSync(path.join(sb.fx, 'shoko-folders.json'), JSON.stringify([{ ID: 1, Path: '/srv/media/anime', Size: 182 }, { ID: 2, Path: `${top}/anime`, Size: 1 }]));
+  fs.writeFileSync(path.join(sb.log, 'curl.log'), '');
+  r = await drives(sb, ['check']);
+  assert.equal(r.code, 0, r.all);
+  curl = sb.read('curl.log');
+  assert.match(curl, /"Name":"Anime","PathInfo":\{"Path":"[^"]*\/big\/anime"\}/);
+  assert.doesNotMatch(curl, /"Name":"Shows","PathInfo"/);
+  assert.deepEqual(sb.settings().big.libraries.map(l => l.library).sort(), ['Anime', 'Shows']);
+});
+
+test('check: a drive set up before drives waited goes back to waiting; its empty folders leave Jellyfin, Shoko\'s plugin and Sonarr', { skip: !shellOk }, async () => {
+  const sb = sandbox();
+  const top = await waitingDrive(sb);
+  fs.mkdirSync(path.join(top, 'movies', 'Heat (1995)'), { recursive: true });
+  fs.writeFileSync(path.join(top, 'movies', 'Heat (1995)', 'Heat (1995).mkv'), 'x');
+  const st = path.join(sb.dir, 'state', 'drives.json');
+  const all = JSON.parse(fs.readFileSync(st, 'utf8'));
+  delete all.big.standby;
+  all.big.libraries = ['Movies', 'Shows', 'Anime'].map(l => ({ library: l, path: `${top}/${l.toLowerCase()}` }));
+  all.big.arr = [{ app: 'sonarr', path: `${top}/anime` }, { app: 'radarr', path: `${top}/movies` }];
+  fs.writeFileSync(st, JSON.stringify(all));
+  fs.writeFileSync(path.join(sb.fx, 'roots.json'), JSON.stringify([{ id: 5, path: `${top}/anime` }, { id: 6, path: `${top}/movies` }]));
+  fs.writeFileSync(path.join(sb.fx, 'shokofin.json'), JSON.stringify({ Url: 'http://shoko', ApiKey: 'shokokey',
+    LibraryFolders: [{ Path: `${top}/anime`, ManagedFolderId: 2 }, { Path: '/srv/media/anime', ManagedFolderId: 1 }],
+    Libraries: [{ Id: 'x', MediaFolders: [{ Path: `${top}/anime` }, { Path: '/srv/media/anime' }] }] }));
+  const r = await drives(sb, ['check']);
+  assert.equal(r.code, 0, r.all);
+  const curl = sb.read('curl.log');
+  assert.match(curl, /-X DELETE [^\n]*Paths\?name=Anime&path=[^&\n]*big%2Fanime/);
+  assert.match(curl, /-X DELETE [^\n]*Paths\?name=Shows&path=[^&\n]*big%2Fshows/);
+  assert.doesNotMatch(curl, /-X DELETE [^\n]*Paths\?name=Movies/, 'the films stay');
+  // The Shoko plugin's own list loses the empty anime folder, and keeps the main one.
+  const posted = curl.split('\n').find(l => /-X POST [^\n]*\/Plugins\/[^/]+\/Configuration$/.test(l));
+  assert.ok(posted, curl);
+  assert.doesNotMatch(posted, /big\/anime/);
+  assert.match(posted, /"LibraryFolders":\[\{"Path":"\/srv\/media\/anime","ManagedFolderId":1\}\]/);
+  assert.match(posted, /"MediaFolders":\[\{"Path":"\/srv\/media\/anime"\}\]/);
+  assert.match(curl, /-X DELETE [^\n]*:8989\/api\/v3\/rootfolder\/5$/m);
+  assert.doesNotMatch(curl, /rootfolder\/6/);
+  const s = sb.settings().big;
+  assert.equal(s.standby, true);
+  assert.deepEqual(s.libraries.map(l => l.library), ['Movies']);
+  assert.deepEqual(s.arr.map(a => a.app), ['radarr']);
 });
 
 test('list: the disks from the report, and each drive with its space', { skip: !shellOk }, async () => {
@@ -392,6 +546,12 @@ test('install.sh installs drives.sh and --uninstall removes it; Files shows each
   assert.match(src, /^install -D -m 755 -- "\$SRC\/drives\.sh" \/usr\/lib\/wapa-box\/drives$/m);
   assert.match(src, /^ {2}rm -f -- [^\n]*\/usr\/lib\/wapa-box\/drives( |$)/m);
   assert.doesNotMatch(src.match(/^PACKAGES=\(.*\)$/m)[0], /rsync|btrfs/, 'installed when first needed, so updates need no new packages');
+  // The check runs every 30 minutes, as root (no sandbox: it changes settings), and goes on uninstall.
+  assert.match(src, /^ExecStart=\/usr\/lib\/wapa-box\/drives check$/m);
+  assert.match(src, /^OnUnitActiveSec=30min$/m);
+  assert.match(src, /^services\+=\([^)]*wapa-box-drivecheck\.timer[^)]*\)$/m);
+  assert.match(src, /^ {2}systemctl disable --now wapa-box-drivecheck\.timer/m);
+  assert.match(src, /^ {2}rm -f -- \/etc\/systemd\/system\/wapa-box-drivecheck\.service \/etc\/systemd\/system\/wapa-box-drivecheck\.timer$/m);
   const files = fs.readFileSync(path.join(root, 'files.py'), 'utf8');
   assert.match(files, /'Drive · ' \+ name/);
 });

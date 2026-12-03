@@ -296,8 +296,8 @@ function tellDisks(report) {
   store.set(notifyKey('diskSeen'), [...seen, ...ids].slice(-100));
   if (document.body.dataset.page === 'system') return;   // already looking at them
   notify({
-    kind: 'updates', id: `disk:${ids.join('|')}`, href: fresh.every(w => w.kind === 'drive') ? '#/tools?drives' : '#/system',
-    title: fresh.length === 1 ? ({ space: 'Disk space low', drive: 'New drive' }[fresh[0].kind] || 'Disk needs attention') : `${fresh.length} disk warnings`,
+    kind: 'updates', id: `disk:${ids.join('|')}`, href: fresh.every(w => w.kind === 'drive' || w.kind === 'takeover') ? '#/tools?drives' : '#/system',
+    title: fresh.length === 1 ? ({ space: 'Disk space low', drive: 'New drive', takeover: 'A drive took over' }[fresh[0].kind] || 'Disk needs attention') : `${fresh.length} disk warnings`,
     text: fresh.length === 1 ? fresh[0].text : `${fresh[0].text} And ${fresh.length - 1} more on the System page.`,
   });
 }

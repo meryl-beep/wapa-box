@@ -17,7 +17,8 @@
 #                reallocated, a worn-out NVMe drive, and bad sectors going up since the last run.
 #                Each has an id and "since" (the run that first saw it), so the app tells admins
 #                about each problem once, like a lockdown problem. A new drive that isn't in use
-#                (blank, or with files and not mounted) is one too, so admins hear of it once.
+#                (blank, or with files and not mounted) is one too, so admins hear of it once, and
+#                so, for a week, is a drive that took over when the media ran low (drives.sh check).
 # A disk that's asleep (spun down) isn't woken: smartctl is told to leave it alone, and its last
 # reading is kept.
 #
@@ -57,6 +58,9 @@ errors=()
 
 prev=$(jq -c 'if type == "object" then . else {} end' "$OUT" 2>/dev/null) || prev='{}'
 [[ -n $prev ]] || prev='{}'
+# The drives (drives.sh): one that took over when the media ran low is news for a week.
+drives=$(jq -c 'if type == "object" then . else {} end' "$STATE/drives.json" 2>/dev/null) || drives='{}'
+[[ -n $drives ]] || drives='{}'
 
 # ---------- Filesystems ----------
 
@@ -177,7 +181,7 @@ fi
 # Each warning keeps the "since" of the run that first saw it. A rise in bad sectors is news once:
 # it stays a warning for KEEP_DAYS days, and a further rise makes it new again.
 mkdir -p "$STATE"
-jq -n --arg now "$NOW" --argjson pct "$PCT" --argjson gb "$GB" --argjson fs "$filesystems" --argjson disks "$disks" \
+jq -n --arg now "$NOW" --argjson pct "$PCT" --argjson gb "$GB" --argjson fs "$filesystems" --argjson disks "$disks" --argjson drives "$drives" \
   --argjson prev "$prev" --argjson keep "$KEEP_DAYS" --argjson have "$have_smart" --argjson root "$ROOT" --args '
   def gb: . / 1e9 | if . >= 100 then round else (. * 10 | round) / 10 end;
   def dlabel: (.model // .name) + " (" + .path + ")";
@@ -190,6 +194,9 @@ jq -n --arg now "$NOW" --argjson pct "$PCT" --argjson gb "$GB" --argjson fs "$fi
       text: ("Only \(.free | gb) GB free on \(.mount) (\(100 - .percent | . * 10 | round / 10)% of \(.size | gb) GB)")}),
     ($disks[] | select(.state == "blank" or .state == "files") | {id: ("drive:" + .key), kind: "drive", target: dlabel,
       text: "\(dlabel) isn'"'"'t in use\(if .state == "blank" then " (it'"'"'s empty)" else "" end). Set it up in Server tools, Drives."}),
+    ($drives | to_entries[] | select(.value.active == true and (.value.since | type) == "string") | {since: .value.since} as $w
+      | select(recent($w)) | {id: ("takeover:" + .key), kind: "takeover", target: .key, since: .value.since,
+        text: "\(.value.from // "The media") ran low on room, so the drive \(.key) took over: new shows and movies are saved on it, and Sonarr moved the airing shows to it."}),
     ($disks[] | select(.smart.health == "failed") | {id: ("smart:" + .key), kind: "smart", target: dlabel,
       text: "SMART says \(dlabel) is failing. Copy off anything that matters and replace it."}),
     ($disks[] | select((.smart.pending // 0) > 0) | {id: ("pending:" + .key), kind: "pending", target: dlabel,

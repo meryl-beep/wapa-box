@@ -446,7 +446,9 @@ if $uninstall; then
   systemctl disable --now wapa-box-download.socket wapa-box-backup.timer 2>/dev/null || true
   rm -f -- /etc/systemd/system/wapa-box-download.socket /etc/systemd/system/wapa-box-download@.service \
     /etc/systemd/system/wapa-box-backup.service /etc/systemd/system/wapa-box-backup.timer /usr/lib/wapa-box/samba /usr/lib/wapa-box/backup
-  # The Drives tab's helper. The drives stay set up (in /etc/fstab), and so do their files.
+  # The Drives tab's helper and its check. The drives stay set up (in /etc/fstab), and so do their files.
+  systemctl disable --now wapa-box-drivecheck.timer 2>/dev/null || true
+  rm -f -- /etc/systemd/system/wapa-box-drivecheck.service /etc/systemd/system/wapa-box-drivecheck.timer
   rm -f -- /usr/lib/wapa-box/drives /usr/lib/wapa-box/bluetooth /usr/lib/wapa-box/wifi
   # And wapa-box's firewall table, if it was on.
   systemctl disable --now wapa-box-firewall.service 2>/dev/null || true
@@ -1835,6 +1837,32 @@ install -D -m 755 -- "$SRC/samba.sh" /usr/lib/wapa-box/samba
 install -D -m 755 -- "$SRC/backup.sh" /usr/lib/wapa-box/backup
 # The Drives tab (drives.sh): new drives set up, or used as they are, from the server tools.
 install -D -m 755 -- "$SRC/drives.sh" /usr/lib/wapa-box/drives
+# Its check, every 30 minutes: a drive set up for media waits until the media runs low, then takes
+# over (new shows and movies go to it, airing shows move to it), and its folders join Jellyfin's
+# libraries once they have files. It does nothing while no drive is set up for media.
+cat > /etc/systemd/system/wapa-box-drivecheck.service <<EOF
+[Unit]
+Description=Let a waiting drive take over when the media runs low, and add drive folders with files to the libraries (wapa-box)
+After=jellyfin.service
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=15min
+ExecStart=/usr/lib/wapa-box/drives check
+EOF
+cat > /etc/systemd/system/wapa-box-drivecheck.timer <<EOF
+[Unit]
+Description=Check the drives' room, every 30 minutes (wapa-box)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target
+EOF
 install -D -m 755 -- "$SRC/bluetooth.sh" /usr/lib/wapa-box/bluetooth
 install -D -m 755 -- "$SRC/wifi.sh" /usr/lib/wapa-box/wifi
 cat > /etc/systemd/system/wapa-box-download.socket <<EOF
@@ -2372,7 +2400,7 @@ if [[ -n $TR_URL ]]; then services+=(wapa-box-trfilter.socket wapa-box-autograb.
 if $with_games; then services+=(wapa-box-saves.socket); fi
 services+=(wapa-box-updates.timer wapa-box-autoupdate.timer wapa-box-trigger.socket wapa-box-access.socket wapa-box-auth.service)
 services+=(wapa-box-airing.socket)
-services+=(wapa-box-diskhealth.timer)
+services+=(wapa-box-diskhealth.timer wapa-box-drivecheck.timer)
 # The importer, with downloads and Sonarr or Radarr. It looks at what's installed rather than
 # this run's options, since an update runs install.sh with fewer of them.
 if [[ -n $TR_URL ]] && { systemctl cat sonarr.service >/dev/null 2>&1 || systemctl cat radarr.service >/dev/null 2>&1; }; then
