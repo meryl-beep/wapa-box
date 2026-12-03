@@ -2482,7 +2482,7 @@ test('install.sh firewall: with nobody on SSH it goes on', { skip: fwSkip }, asy
   assert.match(sb.read('ss'), /sport = :22/);
   // A local login and a tmux window aren't SSH sessions.
   sb = sandbox();
-  r = await firewall(sb, { FIREWALL: 'on', SUDO_USER: 'alex', STUB_WHO: 'alex     tty1         2026-12-02 09:00\nluna     pts/3        2026-12-02 09:05 (tmux(812).%0)\nluna     :0           2026-12-02 09:05 (:0)\n' });
+  r = await firewall(sb, { FIREWALL: 'on', SUDO_USER: 'alex', STUB_WHO: 'alex     tty1         2026-12-02 09:00\nalex     pts/3        2026-12-02 09:05 (tmux(812).%0)\nalex     :0           2026-12-02 09:05 (:0)\n' });
   assert.equal(r.code, 0, r.out);
   assert.equal(r.saved, 'on');
   // FIREWALL=off never asks.
@@ -2498,7 +2498,7 @@ test('install.sh firewall: the SSH session is found without SSH_CONNECTION, as u
     // [what, the environment, the address it should name, or null when the firewall goes on]
     ['SSH_CONNECTION, when sudo kept it', { SSH_CONNECTION: '203.0.113.9 50022 192.168.3.5 22' }, '203.0.113.9'],
     ['who -m: this terminal', { STUB_WHO_M: 'alex     pts/0        2026-12-02 10:00 (203.0.113.9)\n' }, '203.0.113.9'],
-    ['who: the sessions of the user who ran sudo', { SUDO_USER: 'alex', STUB_WHO: 'kid      pts/1        2026-12-02 10:00 (198.51.100.4)\nluna     pts/0        2026-12-02 10:00 (203.0.113.9)\n' }, '203.0.113.9'],
+    ['who: the sessions of the user who ran sudo', { SUDO_USER: 'alex', STUB_WHO: 'kid      pts/1        2026-12-02 10:00 (198.51.100.4)\nalex     pts/0        2026-12-02 10:00 (203.0.113.9)\n' }, '203.0.113.9'],
     ['who: at home', { SUDO_USER: 'alex', STUB_WHO: 'alex     pts/0        2026-12-02 10:00 (192.168.3.20)\n' }, null],
     ['ss: connections to port 22', { STUB_SS: '0      0      192.168.3.5:22     192.168.3.20:51234\n0      0      192.168.3.5:22     203.0.113.9:40000\n' }, '203.0.113.9'],
     ['ss: IPv6 with a zone, and IPv4 written as IPv6', { STUB_SS: '0      0      [fe80::5%eth0]:22     [fe80::abcd%eth0]:51234\n0      0      [::ffff:192.168.3.5]:22     [::ffff:192.168.3.20]:40000\n' }, null],
