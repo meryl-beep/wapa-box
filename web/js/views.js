@@ -403,7 +403,11 @@ async function library(view, key, query) {
 
   const { Items: views } = await api(`/Users/${uid}/Views`);
   const collection = key === 'movies' ? 'movies' : key === 'shows' ? 'tvshows' : null;
-  const lib = collection ? views.find(v => v.CollectionType === collection) : views.find(v => v.Id === key);
+  // Movies and Shows cover every library of that kind (Anime is a shows library too, and may be
+  // the only one with anything in it); a library's own page covers just that one.
+  const libs = collection ? views.filter(v => v.CollectionType === collection) : views.filter(v => v.Id === key);
+  const lib = libs[0];
+  const parent = libs.length === 1 ? lib.Id : '';
   const title = collection === 'movies' ? 'Movies' : collection === 'tvshows' ? 'Shows' : (lib?.Name || 'Library');
   if (!lib) {
     view.innerHTML = emptyState('flower', `No ${title.toLowerCase()} library yet`, 'Add one in Jellyfin, then come back.');
@@ -411,7 +415,7 @@ async function library(view, key, query) {
   }
 
   const params = qs({
-    ParentId: lib.Id,
+    ParentId: parent,
     Recursive: true,
     SortBy: SORTS[sort][1],
     SortOrder: SORTS[sort][2],
@@ -425,7 +429,7 @@ async function library(view, key, query) {
   const page = start => api(`/Users/${uid}/Items?${params}&StartIndex=${start}&Limit=${size}`);
   const [first, genres] = await Promise.all([
     page(0),
-    soft(api(`/Genres?${qs({ ParentId: lib.Id, UserId: uid, SortBy: 'SortName' })}`)),
+    soft(api(`/Genres?${qs({ ParentId: parent, IncludeItemTypes: parent ? '' : (collection === 'movies' ? 'Movie' : 'Series'), Recursive: parent ? '' : true, UserId: uid, SortBy: 'SortName' })}`)),
   ]);
   const total = sort === 'random' ? first.Items.length : (first.TotalRecordCount ?? first.Items.length);
 
