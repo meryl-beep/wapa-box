@@ -345,10 +345,12 @@ class ArchInstall(unittest.TestCase):
         with open(self.answers, 'w') as f:
             f.write(f'ADMIN=sam\nADMIN_PW={PW}\n')
 
-    def run_it(self, disk, pw=PW, firstboot=True):
+    def run_it(self, disk, pw=PW, firstboot=True, update_from=None):
+        # Never GitHub from the tests: a place with nothing there, unless a test gives one.
         env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', CALLS=self.log, WAPA_ROOT=self.root, WAPA_DISK=disk,
                    USERNAME='sam', WAPA_HOSTNAME='wapa-box', TZ='Europe/Berlin', WAPA_SRC=self.src, WAPA_NM_DIR=self.nm,
-                   WAPA_FIRSTBOOT=self.answers if firstboot else '')
+                   WAPA_FIRSTBOOT=self.answers if firstboot else '',
+                   WAPA_UPDATE_FROM=update_from or os.path.join(self.d, 'no-such-repo'))
         return subprocess.run(['bash', os.path.join(ROOT, 'installer', 'arch-install.sh')], input=pw + '\n', env=env,
                               capture_output=True, text=True, timeout=60)
 
@@ -413,6 +415,29 @@ class ArchInstall(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('>> Done', r.stdout)
         self.assertIn('umount -R -l', self.calls())
+
+    def test_the_newest_wapa_box_is_fetched_when_there_is_one_else_the_sticks(self):
+        git = lambda d, *a: subprocess.run(['git', '-C', d, *a], check=True, capture_output=True, text=True).stdout.strip()
+        r = self.run_it('/dev/nvme0n1')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('wapa-box as on the stick', r.stdout)
+        # GitHub has a newer main: the disk gets that, still pointed at GitHub.
+        up = os.path.join(self.d, 'upstream')
+        subprocess.run(['git', 'clone', '-q', self.src, up], check=True)
+        git(up, 'checkout', '-q', '-B', 'main')
+        with open(os.path.join(up, 'NEW'), 'w') as f:
+            f.write('newer
+')
+        git(up, 'add', 'NEW')
+        git(up, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'newer')
+        shutil.rmtree(self.root)
+        os.makedirs(self.root)
+        r = self.run_it('/dev/nvme0n1', update_from=up)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Updated to the newest wapa-box', r.stdout)
+        box = os.path.join(self.root, 'home', 'sam', 'wapabox')
+        self.assertEqual(git(box, 'rev-parse', 'HEAD'), git(up, 'rev-parse', 'HEAD'))
+        self.assertEqual(git(box, 'remote', 'get-url', 'origin'), 'https://github.com/meryl-beep/wapa-box.git')
 
     def test_without_first_boot_answers_nothing_is_set_up_to_run(self):
         r = self.run_it('/dev/sda', firstboot=False)

@@ -22,6 +22,8 @@ ROOT=${WAPA_ROOT:-/mnt}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=${WAPA_SRC:-$(dirname "$HERE")}
 ORIGIN=${WAPA_ORIGIN:-https://github.com/meryl-beep/wapa-box.git}
+# Where the newest wapa-box is fetched from at install time (the tests point it elsewhere); off with WAPA_UPDATE=0.
+UPDATE_FROM=${WAPA_UPDATE_FROM:-$ORIGIN}
 NM_DIR=${WAPA_NM_DIR:-/etc/NetworkManager/system-connections}
 DISK=${WAPA_DISK:-}
 USERNAME=${USERNAME:-}
@@ -135,6 +137,16 @@ if git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1; then
   # A clone, so updates work (git pull from GitHub).
   git clone --quiet --no-hardlinks -- "$SRC" "$home/wapabox"
   git -C "$home/wapabox" remote set-url origin "$ORIGIN"
+  # The newest wapa-box when GitHub answers, so a stick made months ago still installs today's version
+  # (the disk and Arch parts above stay the stick's). Offline, or on any trouble: the stick's copy.
+  if [[ ${WAPA_UPDATE:-1} != 0 ]] &&
+    timeout 120 git -C "$home/wapabox" fetch -q --depth 1 "$UPDATE_FROM" main 2>/dev/null &&
+    [[ $(git -C "$home/wapabox" rev-parse FETCH_HEAD) != "$(git -C "$home/wapabox" rev-parse HEAD)" ]]; then
+    git -C "$home/wapabox" reset -q --hard FETCH_HEAD
+    echo "   Updated to the newest wapa-box: $(git -C "$home/wapabox" log -1 --format='%h %s')"
+  else
+    echo "   wapa-box as on the stick: $(git -C "$home/wapabox" log -1 --format='%h %s')"
+  fi
   arch-chroot "$ROOT" chown -R "$USERNAME:$USERNAME" "/home/$USERNAME/wapabox"
 else
   [[ -z $FIRSTBOOT ]] || die "$SRC isn't a git checkout of wapa-box, and first boot needs one."
