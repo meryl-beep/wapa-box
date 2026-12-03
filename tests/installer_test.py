@@ -426,8 +426,7 @@ class ArchInstall(unittest.TestCase):
         subprocess.run(['git', 'clone', '-q', self.src, up], check=True)
         git(up, 'checkout', '-q', '-B', 'main')
         with open(os.path.join(up, 'NEW'), 'w') as f:
-            f.write('newer
-')
+            f.write('newer')
         git(up, 'add', 'NEW')
         git(up, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'newer')
         shutil.rmtree(self.root)
