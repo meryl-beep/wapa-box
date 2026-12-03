@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark, like the site: near-black, bone text, signal red for what's chosen. -->
+    <style name="Theme.Wapa" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorPrimary">@color/bg</item>
+        <item name="android:colorAccent">@color/signal</item>
+        <item name="android:colorControlNormal">@color/dim</item>
+        <item name="android:textColorPrimary">@color/bone</item>
+        <item name="android:textColorSecondary">@color/dim</item>
+        <item name="android:textColorHint">@color/dim</item>
+    </style>
+
+    <style name="Wapa.Text" parent="">
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textColor">@color/bone</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:lineSpacingExtra">4sp</item>
+    </style>
+
+    <style name="Wapa.Text.Title">
+        <item name="android:textSize">28sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.1</item>
+        <item name="android:textAllCaps">true</item>
+    </style>
+
+    <style name="Wapa.Text.Small">
+        <item name="android:textColor">@color/dim</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <!-- Chunky framed buttons, filled red when the remote or keyboard is on them. -->
+    <style name="Wapa.Button" parent="">
+        <item name="android:background">@drawable/button</item>
+        <item name="android:textColor">@color/button_text</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">120dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="Wapa.Field" parent="">
+        <item name="android:background">@drawable/field</item>
+        <item name="android:textColor">@color/bone</item>
+        <item name="android:textColorHint">@color/dim</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+    </style>
+</resources>

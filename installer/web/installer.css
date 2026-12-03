@@ -1,0 +1,74 @@
+/* The USB installer and first boot: wapa-box's look, one big column, for a TV or the Legion's screen. */
+body.inst { min-height: 100vh; margin: 0; display: flex; flex-direction: column; background: var(--md-surface); color: var(--md-on-surface); }
+.inst-top { display: flex; align-items: baseline; gap: 12px; padding: 22px clamp(20px, 5vw, 64px) 0; }
+.inst-logo, .inst-sub { white-space: nowrap; }
+.inst-logo { font: var(--type-title-large); letter-spacing: 0.12em; color: var(--md-primary-text); text-shadow: var(--text-glow); }
+.inst-sub { font: var(--type-label-large); color: var(--md-on-surface-variant); letter-spacing: 0.1em; }
+.inst-dots { display: flex; gap: 8px; margin: 0 0 0 auto; padding: 0; list-style: none; }
+.inst-dots li { width: 28px; height: 6px; background: var(--md-outline-variant); }
+.inst-dots li.done { background: color-mix(in srgb, var(--md-primary) 55%, transparent); }
+.inst-dots li.now { background: var(--md-primary); box-shadow: 0 0 10px var(--md-primary); }
+.inst-main { flex: 1; width: min(860px, 100% - 40px); margin: 0 auto; padding: 28px 0 24px; }
+.inst-screen { display: flex; flex-direction: column; gap: 18px; }
+.inst-title { font: var(--type-display-small); margin: 0; text-shadow: var(--text-glow); }
+.inst-lead { font: var(--type-body-large); margin: 0; color: var(--md-on-surface-variant); max-width: 62ch; }
+.inst-lead b { color: var(--md-on-surface); }
+.inst-warn { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 14px 16px; border: 1px solid var(--md-error);
+  color: var(--md-on-surface); background: color-mix(in srgb, var(--md-error) 12%, transparent); font: var(--type-body-large); }
+.inst-warn .material-symbols-sharp { color: var(--md-error); }
+.inst-help { margin: 0; padding: 0 0 18px; text-align: center; font: var(--type-label-large); color: var(--md-on-surface-variant); }
+
+.inst-list { display: flex; flex-direction: column; gap: 8px; }
+.inst-row { display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 14px; width: 100%; min-height: 64px;
+  padding: 10px 18px; text-align: left; cursor: pointer; border: 1px solid var(--md-outline-variant);
+  background: var(--md-surface-container); color: var(--md-on-surface); font: var(--type-title-medium); }
+.inst-row[aria-current="true"], .inst-row[aria-checked="true"] { border-color: var(--md-primary); }
+.inst-row[aria-checked="true"] > .material-symbols-sharp:first-child, .inst-row[aria-current="true"] > .material-symbols-sharp:first-child { color: var(--md-primary-text); }
+.inst-row-meta { font: var(--type-body-medium); color: var(--md-on-surface-variant); text-align: right; max-width: 36ch; }
+.inst-row:focus-visible, html[data-pad="on"] .inst-row:focus { outline: 3px solid var(--md-primary); outline-offset: 2px; }
+
+.inst-nav { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.inst-nav .btn { min-width: 140px; min-height: 52px; font: var(--type-title-medium); }
+
+.inst-confirm { display: flex; flex-wrap: wrap; align-items: end; gap: 18px; }
+.inst-hold { position: relative; overflow: hidden; min-height: 56px; min-width: 280px; border: 1px solid var(--md-error); }
+.inst-hold::after { content: ""; position: absolute; inset: 0; background: var(--md-error); opacity: 0.45;
+  transform-origin: left; transform: scaleX(var(--held, 0)); pointer-events: none; }
+.inst-hold > span { position: relative; z-index: 1; }
+.inst-type { flex: 1; min-width: 200px; }
+
+.inst-form { display: flex; flex-direction: column; gap: 14px; }
+.inst-form .field input, .inst-form .select { min-height: 48px; font: var(--type-body-large); }
+.inst-check { display: flex; gap: 12px; align-items: center; font: var(--type-body-large); cursor: pointer; }
+.inst-check input { width: 24px; height: 24px; accent-color: var(--md-primary); }
+.inst-meter { display: flex; align-items: center; gap: 6px; font: var(--type-label-large); }
+.inst-meter span { width: 48px; height: 6px; background: var(--md-outline-variant); }
+.inst-meter[data-level="1"] span:nth-child(1) { background: var(--md-error); }
+.inst-meter[data-level="2"] span:nth-child(-n+2) { background: var(--md-primary); }
+.inst-meter[data-level="3"] span:nth-child(-n+3) { background: var(--md-primary); box-shadow: 0 0 8px var(--md-primary); }
+.inst-meter b { margin-left: 6px; font-weight: normal; color: var(--md-on-surface-variant); }
+
+.inst-summary { display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; margin: 0; font: var(--type-body-large); }
+.inst-summary dt { color: var(--md-on-surface-variant); }
+.inst-summary dd { margin: 0; }
+
+.inst-progress { display: flex; flex-direction: column; gap: 12px; }
+.inst-bar { height: 14px; border: 1px solid var(--md-outline); }
+.inst-bar > div { height: 100%; width: 0; background: var(--md-primary); box-shadow: 0 0 12px var(--md-primary); transition: width 0.6s; }
+.inst-log { max-height: 260px; overflow: auto; margin: 0; padding: 12px; background: var(--md-surface-container); font: var(--type-body-small); white-space: pre-wrap; }
+
+.inst-parts { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font: var(--type-body-large); }
+.inst-parts li { display: flex; gap: 10px; align-items: center; color: var(--md-on-surface-variant); }
+.inst-parts li[data-status="done"] { color: var(--md-on-surface); }
+.inst-parts li[data-status="working"] { color: var(--md-primary-text); }
+.inst-parts li[data-status="failed"] { color: var(--md-error); }
+
+.inst-sub-title { font: var(--type-headline-small); margin: 10px 0 0; }
+.inst-steps { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 10px; font: var(--type-body-large); max-width: 70ch; }
+.inst-steps li::marker { color: var(--md-primary-text); }
+.inst-help-box { margin: 0; padding: 14px 18px; border: 1px solid var(--md-outline-variant); background: var(--md-surface-container); }
+.inst-help-box summary { cursor: pointer; font: var(--type-title-medium); }
+.inst-help-box[open] summary { margin-bottom: 10px; }
+.inst-ok { color: var(--md-primary-text); font: var(--type-label-large); }
+textarea.inst-area { width: 100%; min-height: 120px; font: var(--type-body-small); font-family: monospace; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

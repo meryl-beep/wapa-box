@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Signal theme's colors (web/css/tokens.css, web/js/theme.js). -->
+<resources>
+    <color name="bg">#070505</color>
+    <color name="panel">#180607</color>
+    <color name="signal">#E0141E</color>
+    <color name="signal_dark">#7A0B10</color>
+    <color name="bone">#E8E2D4</color>
+    <color name="dim">#8E847A</color>
+    <color name="alert">#FF5340</color>
+</resources>

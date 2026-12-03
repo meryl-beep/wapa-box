@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wapa-box game</title>
+  <!-- The Games page's frame (web/js/games.js): EmulatorJS, from /emulatorjs/ on this server, with
+       the account's saves on the server (saves.js). -->
+  <style>
+    html, body { margin: 0; height: 100%; background: #070505; color: #e8dcd0; font: 16px "Share Tech Mono", monospace; overflow: hidden; }
+    #game { width: 100%; height: 100%; }
+    #problem { padding: 24px; }
+  </style>
+</head>
+<body>
+  <div id="game"></div>
+  <p id="problem" hidden></p>
+  <script src="../js/core.js"></script>
+  <script src="../js/games.js"></script>
+  <script src="saves.js"></script>
+  <script src="play.js"></script>
+</body>
+</html>

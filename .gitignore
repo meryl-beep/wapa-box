@@ -1,0 +1,7 @@
+*.zip
+.claude/settings.local.json
+wapa-box/
+__pycache__/
+*.pyc
+node_modules/
+demo/out/

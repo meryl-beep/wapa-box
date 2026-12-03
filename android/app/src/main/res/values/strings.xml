@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">wapa-box</string>
+
+    <!-- The setup screen: the server's address -->
+    <string name="setup_intro">Type the address of your wapa-box: the HTTPS name it has, like wapa.example.com.</string>
+    <string name="setup_hint">wapa.example.com</string>
+    <string name="setup_address">Server address</string>
+    <string name="connect">Connect</string>
+    <string name="checking">Asking %1$s…</string>
+    <string name="version">Version %1$s</string>
+
+    <!-- What was typed -->
+    <string name="problem_empty">Type the address first.</string>
+    <string name="problem_not_https">The app only uses HTTPS. Type the name without http://, and turn HTTPS on with ./setup.sh https if it isn\'t on yet.</string>
+    <string name="problem_not_an_address">That isn\'t an address. Type a name like wapa.example.com.</string>
+    <string name="problem_has_path">Type just the name, with nothing after it: wapa-box is at the top of its name.</string>
+    <string name="problem_has_sign_in">Leave the user name out of the address. You sign in on the next screen.</string>
+
+    <!-- What the server said -->
+    <string name="check_no_name">No server goes by %1$s. Check the spelling, and that this device is online.</string>
+    <string name="check_no_answer">Nothing answered at %1$s. Is the server on, and can this device reach it?</string>
+    <string name="check_certificate">%1$s doesn\'t have a valid certificate for that name, so the app won\'t use it.</string>
+    <string name="check_redirect">%1$s sends visitors on to %2$s. Type that address instead.</string>
+    <string name="check_status">%1$s answered with an error (%2$d). Try again in a moment.</string>
+    <string name="check_not_wapa_box">Something answered at %1$s, but it isn\'t wapa-box.</string>
+
+    <!-- The web app's screen -->
+    <string name="error_unreachable">Can\'t reach %1$s (%2$s).</string>
+    <string name="error_certificate">The certificate for %1$s isn\'t valid, so the page was stopped.</string>
+    <string name="retry">Try again</string>
+    <string name="leave_title">Leave wapa-box?</string>
+    <string name="leave_message">Server: %1$s\nApp version %2$s</string>
+    <string name="leave">Leave</string>
+    <string name="stay">Stay</string>
+    <string name="no_app_for_link">Nothing on this device can open %1$s.</string>
+    <string name="link_blocked">That link can\'t open from the app.</string>
+    <string name="no_file_picker">Nothing on this device can pick a file.</string>
+    <string name="no_downloads">The app can\'t save files yet. Use a browser for this one.</string>
+</resources>

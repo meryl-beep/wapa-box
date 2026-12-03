@@ -1,0 +1,531 @@
+/* wapa-box skin: the whole app in the player's look (Signalis readouts, Deus Ex menus,
+   VA-11 Hall-A's chunky buttons), matched to the redesign mockup. The mockup was drawn at a
+   12px base with a 170px menu; here everything is that, scaled to the app's 252px menu (about
+   1.5x). Loaded after components.css and only overrides it, so removing this file's <link>
+   brings back the earlier look (also kept on the backup/before-ui-redesign branch). */
+
+:root {
+  --skin-frame: 2px;
+  --skin-line: var(--md-outline);
+  --skin-panel: color-mix(in srgb, var(--c-bg) 84%, #141726);
+  --skin-btn: color-mix(in srgb, var(--c-bg) 70%, #1a1e2c);
+  --skin-seg: var(--c-steel);         /* an unfilled segment */
+  --skin-lit: var(--c-text);          /* the chosen row: bone, with dark text */
+  --skin-on-lit: var(--c-bg);
+  --skin-track: 0.18em;               /* letter spacing of the small mono labels */
+}
+
+/* ---------- Top bar ---------- */
+
+.top-bar { border-bottom: var(--skin-frame) solid var(--skin-line); background: var(--c-bg); backdrop-filter: none; }
+.brand { font: 400 2rem/1 var(--font-display); letter-spacing: 0.14em; }
+.vitals { border: 1px solid var(--skin-line); font-size: 0.9375rem; letter-spacing: var(--skin-track); color: var(--md-on-surface-variant); }
+.vitals-state { color: var(--md-primary-text); }
+.search { border: var(--skin-frame) solid var(--skin-line); color: var(--md-on-surface-variant); }
+.search input { letter-spacing: 0.08em; }
+
+/* ---------- Menu: the chosen row is lit, like a Deus Ex menu ---------- */
+
+.nav-item[aria-current="page"] { background: var(--skin-lit); color: var(--skin-on-lit); box-shadow: none; }
+
+@media (min-width: 840px) {
+  .nav { padding: 15px 0 0; border-right: var(--skin-frame) solid var(--skin-line); background: var(--c-bg); }
+  .nav::before {
+    content: "// MENU";
+    padding: 0 18px 9px;
+    margin: 0;
+    border: 0;
+    font: 400 0.9375rem/1.2 var(--font);
+    letter-spacing: var(--skin-track);
+    color: var(--md-on-surface-variant);
+  }
+  .nav-item {
+    gap: 12px;
+    min-height: 0;
+    padding: 9px 18px;
+    color: var(--md-on-surface-variant);
+  }
+  .nav-item:hover { color: var(--md-on-surface); }
+  .nav-item .label { font: 400 1.625rem/1 var(--font-display); letter-spacing: 0.055em; }
+  .nav-item .pill { width: 24px; height: 24px; }
+  .nav-item .sub { font: 400 0.875rem/1 var(--font); letter-spacing: 0.06em; opacity: 0.7; }
+  .nav-item[aria-current="page"]::after { content: none; }
+  .nav-item[aria-current="page"]::before { content: "\25B8"; order: -1; margin: 0 -6px 0 -9px; }
+
+  /* ---------- ID card ---------- */
+  .nav-tag {
+    margin: auto 14px 0;
+    border: var(--skin-frame) solid var(--skin-line);
+    background: var(--skin-panel);
+    font: 400 0.875rem/1.35 var(--font);
+    letter-spacing: 0.1em;
+    color: var(--md-on-surface);
+  }
+  .nav-tag-head { padding: 3px 12px; font: 400 1.375rem/1.1 var(--font-display); letter-spacing: 0.13em; }
+  .nav-tag-head [lang="de"] { letter-spacing: 0.13em; opacity: 1; }
+  .nav-tag-who { display: flex; align-items: center; gap: 12px; padding: 9px 12px 0; }
+  .nav-tag-who > div { min-width: 0; }
+  .nav-tag-pic { padding: 4px; border: 1px solid var(--skin-line); background: #000; }
+  .nav-tag-pic .px { width: 36px; height: 36px; }
+  .nav-tag-name { overflow: hidden; font: 400 1.625rem/1 var(--font-display); letter-spacing: 0.04em; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-tag-role { font-size: 0.8125rem; letter-spacing: var(--skin-track); color: var(--md-on-surface-variant); }
+  .nav-tag dl { gap: 2px 12px; padding: 9px 12px; }
+  .nav-tag dt { color: var(--md-on-surface-variant); }
+  .nav-tag dd { color: var(--md-on-surface); }
+  .nav-tag dd.tag-link { color: var(--md-primary-text); }
+  .tag-link::after { content: none; }
+  .nav-tag-seg { margin: 0 12px 9px; }
+  .nav-tag::after { height: 8px; opacity: 1; }
+
+  .content { padding-bottom: 72px; }
+}
+
+/* ---------- Headings ---------- */
+
+.enter > h1.headline-large {
+  font: 400 2.75rem/1 var(--font-display);
+  color: var(--md-primary-text);
+  letter-spacing: 0.13em;
+  text-shadow: none;
+}
+.kicker { font-size: 0.9375rem; letter-spacing: var(--skin-track); color: var(--md-on-surface-variant); }
+
+/* "CONTINUE  WIEDERGABE  ———" */
+.section { margin-top: 24px; }
+.section > .title-large { align-items: baseline; gap: 14px; margin-bottom: 12px; }
+.section > .title-large::before,
+.section > .title-large > .px { display: none; }
+.section > .title-large > span:not(.de) { font: 400 1.75rem/1 var(--font-display); letter-spacing: 0.15em; color: var(--md-primary-text); }
+.section > .title-large > .de {
+  order: 1;
+  font: 400 0.9375rem/1 var(--font);
+  letter-spacing: var(--skin-track);
+  text-transform: uppercase;
+  color: var(--md-on-surface-variant);
+}
+.section > .title-large::after { order: 2; align-self: center; height: 1px; background: var(--skin-line); }
+
+/* ---------- Buttons: chunky, framed, square (VA-11 Hall-A) ---------- */
+
+.btn {
+  gap: 9px;
+  min-height: 0;
+  padding: 6px 18px;
+  clip-path: none;
+  border: var(--skin-frame) solid var(--skin-line);
+  background: var(--skin-btn);
+  color: var(--md-on-surface);
+  font: 400 1.625rem/1 var(--font-display);
+  letter-spacing: 0.055em;
+}
+.btn:hover:not(:disabled) { border-color: var(--md-primary); }
+.btn-filled { border-color: var(--md-primary); background: var(--md-primary); color: var(--md-on-primary); }
+.btn-filled:hover:not(:disabled) { background: var(--md-primary); }
+.btn-tonal { background: var(--skin-btn); color: var(--md-on-surface); }
+.btn-large { padding: 8px 24px; font-size: 1.875rem; }
+.btn-small { padding: 4px 12px; font-size: 1.25rem; }
+
+.btn-square { border: var(--skin-frame) solid var(--skin-line); background: var(--skin-btn); }
+.btn-square[aria-pressed="true"] { box-shadow: none; }
+
+.chip { border-width: var(--skin-frame); border-color: var(--skin-line); }
+.chip[aria-pressed="true"],
+.chip[aria-current="true"] { background: var(--skin-lit); border-color: var(--skin-lit); color: var(--skin-on-lit); box-shadow: none; }
+
+/* ---------- Cards: art and caption in one frame ---------- */
+
+.card-poster,
+.card-wide {
+  border: var(--skin-frame) solid var(--skin-line);
+  background: var(--skin-panel);
+}
+.card-poster .media,
+.card-wide .media { border: 0; }
+.card-poster .card-text,
+.card-wide .card-text { padding: 6px 9px; }
+.card-poster .title,
+.card-wide .title { font: 400 1.375rem/1.05 var(--font-display); letter-spacing: 0.02em; }
+.card-poster .support,
+.card-wide .support { font-size: 0.8125rem; letter-spacing: 0.11em; text-transform: uppercase; }
+.card-poster:hover,
+.card-poster:focus-visible,
+.card-wide:hover,
+.card-wide:focus-visible { border-color: var(--md-primary); }
+.card:hover .media,
+.card:focus-visible .media { box-shadow: none; }
+.card:hover .title,
+.card:focus-visible .title { color: var(--md-on-surface); text-shadow: none; }
+
+/* Ten segments: under a card's caption, and the ID card's disk bar. */
+.card > .resume-track,
+.nav-tag-seg {
+  position: static;
+  height: 7px;
+  background: var(--skin-seg);
+  -webkit-mask: linear-gradient(90deg, #000 calc(100% - 3px), transparent 0) 0 0 / 10% 100%;
+  mask: linear-gradient(90deg, #000 calc(100% - 3px), transparent 0) 0 0 / 10% 100%;
+}
+.card > .resume-track { margin: 0 9px 9px; }
+.card > .resume-track .resume-fill,
+.nav-tag-seg > i { display: block; height: 100%; background: var(--md-primary); filter: none; }
+
+/* ---------- Lists ---------- */
+
+.list-item[aria-current="true"],
+.list-item[aria-selected="true"] { background: var(--skin-lit); color: var(--skin-on-lit); }
+
+/* ---------- Fine print along the bottom of wide windows ---------- */
+
+.hint-strip { display: none; }
+@media (min-width: 840px) and (min-height: 641px) {
+  .nav { bottom: 31px; }
+  .hint-strip {
+    position: fixed;
+    z-index: 21;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    gap: 20px;
+    padding: 6px 20px;
+    border-top: 1px solid var(--skin-line);
+    background: var(--c-bg);
+    font: 400 0.875rem/1.3 var(--font);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--md-on-surface-variant);
+    pointer-events: none;
+  }
+  .hint-strip .hint-keys { margin-left: auto; }
+  body[data-page="play"] .hint-strip,
+  body[data-page="login"] .hint-strip { display: none; }
+  body[data-page="play"] .nav,
+  body[data-page="login"] .nav { bottom: 0; }
+}
+.hint-link::after { content: "Locked"; }
+body.busy .hint-link::after { content: "Sync"; }
+
+/* Accessibility switches win: high contrast keeps plain outlines. */
+:root[data-contrast="on"] .nav-item[aria-current="page"] { outline: 2px solid var(--md-primary); }
+
+/* Artwork sits dark, as in the mockup, and comes up to full on hover or focus. No corner
+   brackets: the frame is the card's. */
+.card-poster .media::before,
+.card-wide .media::before { display: none; }
+.card-poster .media::after,
+.card-wide .media::after {
+  background:
+    var(--art-scan),
+    var(--art-dither),
+    linear-gradient(color-mix(in srgb, var(--c-bg) 45%, transparent), color-mix(in srgb, var(--c-bg) 45%, transparent));
+  transition: opacity var(--dur-short) linear;
+}
+.card:hover .media::after,
+.card:focus-visible .media::after { opacity: 0; }
+
+/* ---------- Page head: ARCHIVE, fine print, library tabs (views.js archiveHead) ---------- */
+
+.archive-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 18px; margin: 8px 0 4px; }
+.archive-title { min-width: 0; }
+.archive-head h1.headline-large {
+  margin: 0;
+  font: 400 2.75rem/1 var(--font-display);
+  color: var(--md-primary-text);
+  letter-spacing: 0.13em;
+}
+.archive-sub {
+  margin: 6px 0 0;
+  font: 400 0.9375rem/1.3 var(--font);
+  letter-spacing: var(--skin-track);
+  text-transform: uppercase;
+  color: var(--md-on-surface-variant);
+}
+.archive-tabs { display: flex; gap: 20px; margin-left: auto; padding-bottom: 12px; }
+.archive-tabs a {
+  position: relative;
+  font: 400 1.5rem/1 var(--font-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--md-on-surface-variant);
+}
+.archive-tabs a:hover,
+.archive-tabs a:focus-visible { color: var(--md-on-surface); }
+.archive-tabs a[aria-current="page"] { color: var(--md-primary-text); }
+/* A diamond under the chosen tab. */
+.archive-tabs a[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -12px;
+  width: 8px;
+  height: 8px;
+  background: var(--md-primary);
+  transform: translateX(-50%) rotate(45deg);
+}
+@media (max-width: 599px) {
+  .archive-head h1.headline-large { font-size: 2.25rem; }
+  .archive-tabs { margin-left: 0; }
+}
+
+/* NEU: arrived since the last visit. */
+.tag-new {
+  position: absolute;
+  z-index: 3;
+  top: 6px;
+  left: 6px;
+  padding: 0 6px;
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  font: 400 0.8125rem/1.4 var(--font);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* ---------- Games: Play on TV, what's on the TV, Recently played (games.js) ---------- */
+
+/* A game's card, with its second choice under it (Play on TV; in TV mode, Play in browser). */
+.game-tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.game-tile > .card { flex: 1; }   /* the buttons in a row line up, whatever the captions' length */
+.game-alt { justify-content: center; gap: 6px; padding: 4px 8px; font-size: 1.125rem; white-space: nowrap; }
+.game-alt .material-symbols-sharp,
+.game-acts .material-symbols-sharp,
+.tv-stop .material-symbols-sharp { font-size: 1.1em; }
+.carousel > .game-tile { flex: none; width: 140px; scroll-snap-align: start; }
+.carousel > .game-tile > .card { width: auto; }
+/* TV: OK on this card plays it on the TV. */
+.tag-tv { left: auto; right: 6px; }
+.game-acts { margin: 0 0 12px; }
+
+/* On the TV: a readout of the game running there, with Stop. */
+.tv-now {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 4px 0 18px;
+  padding: 10px 14px;
+  border: var(--skin-frame) solid var(--md-primary);
+  background: var(--skin-panel);
+}
+.tv-now > .px { color: var(--md-primary-text); }
+.tv-now-text { min-width: 0; }
+.tv-now-text p { margin: 0; }
+.tv-now-label {
+  font: 400 0.875rem/1.3 var(--font);
+  letter-spacing: var(--skin-track);
+  text-transform: uppercase;
+  color: var(--md-primary-text);
+}
+.tv-now-label .de { color: var(--md-on-surface-variant); }
+.tv-now-label::before { content: "\25CF  "; animation: pulse 1.2s steps(2) infinite; }
+.tv-now-title { font: 400 1.75rem/1.05 var(--font-display); letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.tv-now-meta { font: 400 0.8125rem/1.35 var(--font); letter-spacing: 0.06em; color: var(--md-on-surface-variant); }
+.tv-now .tv-stop { flex: none; margin-left: 10px; }
+@media (max-width: 599px) {
+  .tv-now { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; width: 100%; }
+  .tv-now > .px { align-self: start; width: 36px; height: 36px; }
+  .tv-now .tv-stop { grid-column: 2; justify-self: start; margin: 0; }
+}
+
+/* A gamepad moving the focus (remote.js): the strong outline of TV mode, even where the mouse was
+   used before (the browser's own rules would hide it then). */
+:root[data-pad="on"] :focus:not(iframe) {
+  outline: 3px solid var(--c-text);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px var(--c-accent);
+}
+
+/* TV mode: the Games pages from the sofa, moved with a remote or a pad. Bigger cards and words,
+   and the card that has the focus lit like the menu's chosen row. */
+:root[data-tv="on"] .game-grid,
+:root[data-tv="on"] .game-systems { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 30px 26px; }
+/* Box art a little shorter than a poster, so two rows fit on the screen. */
+:root[data-tv="on"] .card-game .game-art { aspect-ratio: 3 / 4; }
+:root[data-tv="on"] .carousel.game-row { gap: 26px; padding: 14px 14px 18px; margin: -14px -14px 0; }
+:root[data-tv="on"] .carousel > .game-tile { width: 180px; }
+:root[data-tv="on"] .card-game .card-text,
+:root[data-tv="on"] .card-system .card-text { padding: 8px 12px; }
+:root[data-tv="on"] .card-game .title,
+:root[data-tv="on"] .card-system .title { font-size: 1.75rem; line-height: 1.05; }
+/* Whole titles and captions, on up to two lines. */
+:root[data-tv="on"] .card-game .title,
+:root[data-tv="on"] .card-game .support,
+:root[data-tv="on"] .card-system .title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+}
+:root[data-tv="on"] .card-game .support,
+:root[data-tv="on"] .card-system .support { font-size: 1rem; }
+:root[data-tv="on"] .tag-tv { padding: 2px 10px; font-size: 1.125rem; }
+:root[data-tv="on"] .game-alt { padding: 8px 10px; font-size: 1.375rem; }
+:root[data-tv="on"] .card-game:focus,
+:root[data-tv="on"] .card-system:focus {
+  outline: 4px solid var(--c-text) !important;
+  outline-offset: 5px;
+  box-shadow: 0 0 0 11px var(--c-accent) !important;
+}
+:root[data-tv="on"] .card-game:focus .card-text,
+:root[data-tv="on"] .card-system:focus .card-text { background: var(--skin-lit); }
+:root[data-tv="on"] .card-game:focus .title,
+:root[data-tv="on"] .card-game:focus .support,
+:root[data-tv="on"] .card-system:focus .title,
+:root[data-tv="on"] .card-system:focus .support { color: var(--skin-on-lit); text-shadow: none; }
+:root[data-tv="on"] .card-game:focus .media::after,
+:root[data-tv="on"] .card-system:focus .media::after { opacity: 0; }
+:root[data-tv="on"] .card-game:focus .game-art,
+:root[data-tv="on"] .card-system:focus .game-art { color: var(--md-primary); }
+/* Stop sits under the words, so Up from the first games reaches it. */
+:root[data-tv="on"] .tv-now { display: grid; grid-template-columns: auto auto; gap: 8px 20px; padding: 12px 20px; }
+:root[data-tv="on"] .tv-now > .px { grid-row: span 2; width: 60px; height: 60px; }
+:root[data-tv="on"] .tv-now .tv-stop { grid-column: 2; justify-self: start; margin: 0; }
+:root[data-tv="on"] .tv-now-label { font-size: 1rem; }
+:root[data-tv="on"] .tv-now-title { font-size: 2.25rem; }
+:root[data-tv="on"] .tv-now-meta { font-size: 1.0625rem; }
+:root[data-tv="on"] .tv-now .tv-stop { padding: 6px 26px; font-size: 1.875rem; }
+:root[data-tv="on"] .game-ask .btn,
+:root[data-tv="on"] .game-acts .btn { padding: 10px 30px; font-size: 2.125rem; }
+:root[data-tv="on"] .game-ask .headline-small { font-size: 2.25rem; line-height: 1.1; }
+:root[data-tv="on"] .game-ask .body-medium { font-size: 1.125rem; line-height: 1.5; }
+
+/* ---------- Airing: the week's schedule, day by day (airing.js) ---------- */
+
+.airing-head .kicker { margin: 0 0 6px; }
+/* Last week, this week, next week: the one shown is underlined in accent, without the diamond. */
+.airing-weeks a[aria-current="page"] { text-decoration: underline 2px var(--md-primary); text-underline-offset: 7px; }
+.airing-weeks a[aria-current="page"]::after { content: none; }
+.airing-sum { margin: 0 0 18px; }
+.airing-soon { color: var(--md-primary-text); }
+
+/* Seven framed columns, Monday to Sunday. */
+.airing-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 9px; align-items: start; }
+.airing-day { min-width: 0; border: 1px solid var(--skin-line); background: var(--skin-panel); }
+.airing-dayname {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--skin-line);
+  font: 400 1.5rem/1 var(--font-display);
+  letter-spacing: 0.08em;
+  color: var(--md-on-surface-variant);
+}
+.airing-day.is-today { border: var(--skin-frame) solid var(--md-primary); background: color-mix(in srgb, var(--md-primary) 7%, var(--skin-panel)); }
+.airing-day.is-today .airing-dayname { color: var(--md-primary-text); }
+/* Days gone by, and episodes that already aired today: dimmed. */
+.airing-day.is-past,
+.airing-day:not(.is-past) .airing-row.is-aired { opacity: 0.55; }
+.airing-rows { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 4px; list-style: none; }
+.airing-none { margin: 0; padding: 9px; font: 400 0.8125rem/1.3 var(--font); letter-spacing: 0.06em; color: var(--md-on-surface-variant); }
+
+/* One episode: cover, title (two lines at most), episode and time, marks. */
+.airing-row {
+  display: grid;
+  grid-template-columns: 33px minmax(0, 1fr);
+  gap: 9px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--md-on-surface);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.airing-row:hover { background: color-mix(in srgb, var(--c-text) 7%, transparent); }
+.airing-row.is-next { background: color-mix(in srgb, var(--md-primary) 16%, transparent); }
+.airing-cover { width: 33px; height: 45px; background: var(--c-steel) center / cover no-repeat; }
+.airing-text { min-width: 0; }
+.airing-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font: 400 0.9375rem/1.25 var(--font);
+  overflow-wrap: anywhere;
+}
+.airing-meta,
+.airing-in { display: block; font: 400 0.8125rem/1.35 var(--font); letter-spacing: 0.06em; color: var(--md-on-surface-variant); }
+.airing-row.is-next .airing-meta,
+.airing-in { color: var(--md-primary-text); }
+.airing-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.atag { padding: 0 4px; border: 1px solid transparent; font: 400 1rem/1.05 var(--font-display); letter-spacing: 0.06em; white-space: nowrap; }
+.atag-lib { background: var(--c-steel); color: var(--c-text); }
+.atag-fol { border-color: var(--md-primary); color: var(--md-primary-text); }
+.atag-auto,
+.atag-got { background: var(--md-primary); color: var(--c-bg); }
+.atag-new { border: 1px dashed var(--md-on-surface-variant); color: var(--md-on-surface-variant); }
+.airing-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 15px 0 0;
+  font: 400 0.8125rem/1.5 var(--font);
+  letter-spacing: 0.06em;
+  color: var(--md-on-surface-variant);
+}
+.airing-legend .atag { margin-right: 6px; }
+.airing-note { margin: 9px 0 0; }
+
+/* Phones and narrow windows: the days as a list, today first; the days before folded away. */
+.airing-list { display: flex; flex-direction: column; gap: 9px; }
+.airing-list summary { cursor: pointer; list-style: none; }
+.airing-list summary::-webkit-details-marker { display: none; }
+/* Open or folded: + or − at the end (today's name has its own ▸). */
+.airing-list summary::after { content: "+"; width: 1ch; text-align: center; }
+.airing-list details[open] > summary::after { content: "\2212"; }
+.airing-list details:not([open]) > .airing-dayname { border-bottom: 0; }
+.airing-count { margin-left: auto; font: 400 0.8125rem/1 var(--font); letter-spacing: var(--skin-track); }
+.airing-earlier { border: 1px solid var(--skin-line); }
+.airing-earlier > .airing-day { margin: 9px; }
+
+/* A show that isn't in the library: what can be done with it. */
+.airing-panel .airing-tags { margin: 4px 0 8px; }
+.airing-auto { margin-top: 14px; }
+
+/* The auto-download box on an anime's page. */
+.ag-form { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
+.ag-row { flex-wrap: wrap; }
+.ag-row2 { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 12px; }
+.ag-try { margin: 0; }
+.ag-state { max-width: 760px; margin-top: 12px; }
+.ag-wait { margin: 0 0 6px; color: var(--md-on-surface); }
+.ag-note { margin: 0 0 6px; }
+@media (max-width: 599px) {
+  .ag-row2 { grid-template-columns: 1fr; }
+}
+
+/* TV mode: bigger words and covers, and the row the remote is on lit like the menu's. */
+:root[data-tv="on"] .airing-dayname { font-size: 1.875rem; }
+:root[data-tv="on"] .airing-row { grid-template-columns: 48px minmax(0, 1fr); gap: 12px; padding: 8px; }
+:root[data-tv="on"] .airing-cover { width: 48px; height: 66px; }
+:root[data-tv="on"] .airing-title { font-size: 1.25rem; }
+:root[data-tv="on"] .airing-meta,
+:root[data-tv="on"] .airing-in { font-size: 1.0625rem; }
+:root[data-tv="on"] .atag { font-size: 1.25rem; }
+:root[data-tv="on"] .airing-legend { font-size: 1.0625rem; }
+:root[data-tv="on"] .airing-row:focus {
+  position: relative;
+  z-index: 1;
+  outline: 4px solid var(--c-text) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 9px var(--c-accent) !important;
+  background: var(--skin-lit);
+  opacity: 1;
+}
+:root[data-tv="on"] .airing-row:focus .airing-title,
+:root[data-tv="on"] .airing-row:focus .airing-meta,
+:root[data-tv="on"] .airing-row:focus .airing-in { color: var(--skin-on-lit); }
+
+/* Phones: the bottom bar has no room for Airing; it is a tab of the ARCHIVE head instead. */
+@media (max-width: 599px) {
+  .nav-item[data-nav="airing"] { display: none; }
+}
+
+/* A dot between the weeks, as in "LAST WEEK · THIS WEEK". */
+.airing-weeks a + a::before { content: "\00B7"; position: absolute; left: -14px; color: var(--md-on-surface-variant); }

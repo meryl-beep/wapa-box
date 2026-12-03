@@ -1,0 +1,97 @@
+# Every test, on each push and pull request: the unit tests, the sign-in service's tests, the
+# shell scripts (bash -n and shellcheck), nginx's check of the site, and the browser tests.
+# Automatic wapa-box updates (autoupdate.sh) wait for these to pass before installing a commit.
+# Actions are pinned to a commit, with the version beside it.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout can't fetch yet
+      # ("couldn't find remote ref"), so get the commit with plain git. The token is the run's
+      # own read-only one, sent as a header so it never appears in the log or the clone's config.
+      - name: Get the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%h %s'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
+        with:
+          node-version: 22
+
+      # nginx before the unit tests, which run the site in a real nginx when there is one.
+      - name: Install nginx, shellcheck, and jq
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx shellcheck jq
+          sudo systemctl stop nginx || true
+
+      - name: Unit tests
+        run: node --test tests/*.test.js
+
+      - name: Sign-in service
+        run: python3 tests/auth_test.py
+
+      - name: What managers may send to Transmission
+        run: python3 tests/trfilter_test.py
+
+      - name: Game saves
+        run: python3 tests/saves_test.py
+
+      - name: Play on TV's game launcher
+        run: python3 -I tests/tvlaunch_test.py
+
+      - name: Minecraft's RCON client
+        run: python3 -I tests/mcrcon_test.py
+      - name: The VPN for downloads
+        run: python3 -I tests/vpn_test.py
+      - name: Airing calendar and auto-download
+        run: python3 -I tests/airing_test.py
+      - name: The USB installer and first boot
+        run: python3 -I tests/installer_test.py
+
+      - name: Shell scripts
+        run: |
+          scripts=(*.sh installer/*.sh iso/build.sh vm/install-arch.sh tests/e2e/run.sh preview/serve.sh demo/build.sh)
+          for f in "${scripts[@]}"; do bash -n "$f"; done
+          # SC2015 (A && B || C) is used knowingly in setup.sh's AniList step.
+          shellcheck -e SC2015 "${scripts[@]}"
+
+      # The site as install.sh writes it, with Jellyseerr, downloads, games and Play on TV on, then
+      # all off (#@WEB lines are always kept).
+      - name: nginx accepts the site
+        shell: bash
+        run: |
+          sudo install -d /var/cache/wapa-box /var/lib/wapa-box /tmp/wapa-www /run/wapa-box-grab
+          for opt in on off; do
+            if [[ $opt == on ]]; then keep=(-e 's|#@SEERR ||' -e 's|#@SEERRJOBS ||' -e 's|@SEERR_KEY@|c2VlcnIta2V5LWZvci10ZXN0cw==|g' -e 's|#@TR ||' -e 's|#@GRAB ||' -e 's|#@GAMES ||' -e 's|#@TV ||'); else keep=(-e '/#@SEERR /d' -e '/#@SEERRJOBS /d' -e '/#@TR /d' -e '/#@GRAB /d' -e '/#@GAMES /d' -e '/#@TV /d'); fi
+            sed "${keep[@]}" -e 's|#@WEB ||' -e 's|@PORT@|8080|' -e 's|@ROOT@|/tmp/wapa-www|' -e 's|@SEERR_URL@|http://127.0.0.1:5055|' \
+              -e 's|@TR_RPC@|http://127.0.0.1:9091/transmission/rpc|' -e 's|@TR_AUTH@||' -e 's|@RESOLVER@|127.0.0.1|' -e 's|@GAMES_DIR@|/srv/media/games|' \
+              -e 's|# @HOME_NETS@|192.168.0.0/16 1; fd00::/8 1;|' \
+              nginx.conf > /tmp/wapa-site.conf
+            if grep -n '@[A-Z_]*@' /tmp/wapa-site.conf; then echo "A placeholder is left ($opt)"; exit 1; fi
+            printf 'events {}\nhttp { include /tmp/wapa-site.conf; }\n' > /tmp/wapa-nginx.conf
+            sudo nginx -t -c /tmp/wapa-nginx.conf
+          done
+
+      - name: Browser tests
+        run: |
+          cd tests/e2e
+          npm ci
+          npx playwright install --with-deps chromium
+          cd ../..
+          tests/e2e/run.sh

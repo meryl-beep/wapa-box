@@ -1,0 +1,7 @@
+# wapa-box's USB installer: its page, full screen (iso/build.sh).
+[terminal]
+vt = 1
+
+[default_session]
+command = "cage -s -m last -- bash /opt/wapabox/installer/screen.sh http://127.0.0.1:8090/"
+user = "installer"

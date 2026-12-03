@@ -1,0 +1,51 @@
+# Builds wapa-box's USB installer image (iso/build.sh) in an Arch Linux container, when asked
+# (Actions → USB installer image → Run workflow, once this file is on the default branch), and on a
+# push that changes iso/ or installer/. The image is kept as the
+# run's artifact "wapa-box-iso" for 14 days: download it, unzip it, and write the .iso to a USB
+# stick (README: Installing from a USB stick). The Tests workflow and automatic updates don't
+# depend on it. Actions are pinned to a commit, with the version beside it.
+name: USB installer image
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['iso/**', 'installer/**', '.github/workflows/iso.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: archlinux:latest
+      options: --privileged
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed archiso git
+      # The repository uses git's SHA-256 object format, which actions/checkout can't fetch yet,
+      # so get the commit with plain git (as the Tests workflow does). The whole history isn't
+      # needed: the image holds this commit, and wapa-box updates from GitHub after the install.
+      - name: Get the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory '*'
+          git init -q --object-format=sha256 src
+          cd src
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q -B main FETCH_HEAD
+          git log -1 --format='%h %s'
+      - name: Build the image
+        run: src/iso/build.sh "$PWD/out"
+      - name: Checksum
+        run: cd out && sha256sum wapa-box-*.iso | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: wapa-box-iso
+          path: out/
+          retention-days: 14
+          compression-level: 0

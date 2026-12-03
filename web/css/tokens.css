@@ -1,0 +1,93 @@
+/* Design tokens: a red-and-black survival-horror terminal, after Signalis.
+   Near-black surfaces, one signal red for anything live, bone white for text.
+   Square corners, hairline borders, monospace and pixel type, CRT overlay.
+   Token names keep the --md-* roles so components read the same way. Always dark. */
+
+:root {
+  color-scheme: dark;
+
+  /* Base palette: the six colors the Settings page edits. Change these (as #rrggbb)
+     to set the default for every browser; a theme saved in Settings overrides them. */
+  --c-bg: #070505;          /* near black */
+  --c-accent: #e0141e;      /* signal red: active, focus, progress */
+  --c-text: #e8e2d4;        /* bone */
+  --c-dim: #8e847a;         /* secondary text */
+  --c-alert: #ff5340;       /* errors */
+  --c-glitch: #4fd2cf;      /* cyan fringe in the glitch-in */
+  --c-steel: #2a2d3c;       /* slate the panels and frames lean toward (not edited in Settings) */
+  --c-on-accent: var(--c-bg);   /* text on accent; theme.js swaps it for light text if that reads better */
+  --c-accent-text: var(--c-accent);   /* accent as small text; theme.js lightens it if it reads poorly */
+  --c-alert-text: var(--c-alert);     /* the same for errors */
+
+  /* Color roles, mixed from the base palette. */
+  --md-primary: var(--c-accent);
+  --md-primary-text: var(--c-accent-text);
+  --md-on-primary: var(--c-on-accent);
+  --md-primary-container: color-mix(in srgb, var(--c-accent) 24%, var(--c-bg));
+  --md-on-primary-container: color-mix(in srgb, var(--c-accent) 40%, var(--c-text));
+  --md-secondary-container: var(--c-accent);   /* active nav row is a solid accent bar */
+  --md-on-secondary-container: var(--c-on-accent);
+  --md-error: var(--c-alert-text);
+  --md-surface: var(--c-bg);
+  --md-on-surface: var(--c-text);
+  --md-on-surface-variant: var(--c-dim);
+  --md-outline: color-mix(in srgb, var(--c-accent) 28%, var(--c-steel));
+  --md-outline-variant: color-mix(in srgb, var(--c-accent) 14%, color-mix(in srgb, var(--c-steel) 60%, var(--c-bg)));
+  --md-surface-container-low: color-mix(in srgb, var(--c-steel) 12%, var(--c-bg));
+  --md-surface-container: color-mix(in srgb, var(--c-steel) 18%, var(--c-bg));
+  --md-surface-container-high: color-mix(in srgb, var(--c-steel) 26%, var(--c-bg));
+
+  /* Artwork is drawn as its luminosity over this base: a red-and-black duotone. */
+  --tint: color-mix(in srgb, var(--c-accent) 30%, color-mix(in srgb, var(--c-steel) 55%, var(--c-bg)));
+  --tint-deep: color-mix(in srgb, var(--c-accent) 52%, black);
+
+  --glow: 0 0 6px color-mix(in srgb, var(--c-accent) 55%, transparent),
+          0 0 18px color-mix(in srgb, var(--c-accent) 18%, transparent);
+  --text-glow: 0 0 6px color-mix(in srgb, var(--c-accent) 45%, transparent);
+  --glow-drop: drop-shadow(0 0 3px color-mix(in srgb, var(--c-accent) 80%, transparent));
+
+  /* Texture layers for artwork. Settings can switch each off (see the end of this file). */
+  --scan-fine: repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.28) 2px 3px);
+  /* 2x2 ordered dither, like low-res console graphics. */
+  --dither: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'%3E%3Crect width='1' height='1' fill-opacity='.32'/%3E%3Crect x='1' y='1' width='1' height='1' fill-opacity='.32'/%3E%3C/svg%3E");
+  /* Grey static, flashed over a page as it comes in. */
+  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+
+  /* Type: monospace for UI, pixel face for display sizes. */
+  --font: "Share Tech Mono", "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --font-display: "VT323", var(--font);
+  --type-display-small: 400 3rem/3rem var(--font-display);
+  --type-headline-large: 400 2.75rem/2.75rem var(--font-display);
+  --type-headline-small: 400 2rem/2rem var(--font-display);
+  --type-title-large: 400 1.625rem/1.75rem var(--font-display);
+  --type-title-medium: 400 0.9375rem/1.375rem var(--font);
+  --type-body-large: 400 0.9375rem/1.5rem var(--font);
+  --type-body-medium: 400 0.8125rem/1.25rem var(--font);
+  --type-label-large: 400 0.8125rem/1.25rem var(--font);
+  --type-label-medium: 400 0.6875rem/1rem var(--font);
+  --tracking: 0.08em;
+
+  /* Shape: everything square. Notched corners come from clip-path in components. */
+  --notch: 10px;
+
+  /* Motion: short and mechanical */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --dur-short: 120ms;
+  --dur-medium: 200ms;
+  --dur-long: 360ms;
+
+  /* State layer opacities */
+  --state-hover: 0.10;
+  --state-focus: 0.16;
+  --state-pressed: 0.22;
+}
+
+/* Effects switched off in Settings. theme.js sets these attributes on <html>. */
+:root[data-glow="off"] { --glow: none; --text-glow: none; --glow-drop: none; }
+:root[data-scanlines="off"] { --scan-fine: none; }
+/* Artwork (posters, backdrops) gets fine scanlines and dither only with "Effects over artwork" on,
+   so pictures stay clean by default. (This replaced the separate Dither switch, which only ever
+   applied to artwork.) Calm mode clears them either way, as it promises no scanlines. */
+:root { --art-scan: none; --art-dither: none; }
+:root[data-artfx="on"] { --art-scan: var(--scan-fine); --art-dither: var(--dither); }
+:root[data-calm="on"] { --art-scan: none; --art-dither: none; }

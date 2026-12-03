@@ -1,0 +1,676 @@
+/* App shell: top bar, navigation (bottom bar on phones, rail on larger windows),
+   content area, loading indicator, snackbar, and the CRT overlay. Breakpoints:
+   compact below 600px, medium 600px to 839px, expanded 840px and up. */
+
+[hidden] { display: none !important; }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { background: var(--md-surface); }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--c-accent) 14%, transparent), transparent 60%),
+    var(--md-surface);
+  background-attachment: fixed;
+  color: var(--md-on-surface);
+  font: var(--type-body-large);
+  letter-spacing: 0.02em;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection { background: var(--md-primary); color: var(--md-on-primary); }
+
+a { color: inherit; }
+button, input { font: inherit; letter-spacing: inherit; }
+img { max-width: 100%; }
+
+:focus-visible { outline: 1px solid var(--md-primary); outline-offset: 2px; box-shadow: var(--glow); }
+
+/* ---------- CRT overlay: scanlines, vignette, faint flicker ---------- */
+
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+}
+body::before {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.22) 3px
+  );
+  animation: flicker 6s steps(1) infinite;
+}
+body::after {
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.6) 100%);
+}
+
+:root[data-scanlines="off"] body::before,
+:root[data-scanlines="off"] body::after { display: none; }   /* the vignette goes with them */
+:root[data-flicker="off"] body::before { animation: none; }
+/* Never over the picture. The overlay sits above everything (z-index 100), so the player's stage is
+   lifted above it. The entry animation would make the player its own stacking context (it animates
+   opacity, transform, and filter, and keeps its last frame), trapping the stage under the overlay, so
+   the player page enters without it. The app's floating layers then go above the stage, in their usual
+   order, so a drawer, panel, or message is never hidden behind the video. The player's menus are native
+   <select>s, which always draw on top. Fullscreen needs none of this: only the stage shows there. */
+.player.enter { animation: none; }
+.player-stage { z-index: 101; }
+body:has(.player-stage) .nav { z-index: 120; }
+body:has(.player-stage) .top-bar { z-index: 121; }
+body:has(.player-stage) .bell-panel { z-index: 125; }
+body:has(.player-stage) .toasts { z-index: 128; }
+body:has(.player-stage) .snackbar { z-index: 130; }
+body:has(.player-stage) .progress { z-index: 140; }
+
+@keyframes flicker {
+  0%, 100% { opacity: 1; }
+  47% { opacity: 0.85; }
+  48% { opacity: 1; }
+  82% { opacity: 0.92; }
+}
+
+/* ---------- Top bar ---------- */
+
+.top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 21;   /* above the menu (20), so the panels that drop from it aren't covered */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 56px;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--c-bg) 92%, transparent);
+  border-bottom: 1px solid var(--md-outline);
+  backdrop-filter: blur(4px);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: var(--type-title-large);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--md-on-surface);
+  text-decoration: none;
+  white-space: nowrap;
+}
+/* Pixel radio tower before the wordmark: the beacon blinks and the arcs pulse. */
+.brand-mark { display: inline-flex; color: var(--md-on-surface); }
+.brand-sub {
+  font: var(--type-label-medium);
+  letter-spacing: var(--tracking);
+  color: var(--md-on-surface-variant);
+}
+
+@keyframes pulse { 50% { opacity: 0.35; } }
+
+/* Vital signs: a heart monitor trace of the connection to the server (link.js), with its answer
+   time. Beats faster while a page loads. Compact on small windows, labelled on wide ones. */
+.vitals {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  height: 32px;
+  border: 1px solid var(--md-outline-variant);
+  font: var(--type-label-medium);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--md-on-surface-variant);
+  background: none;
+  cursor: pointer;
+}
+.vitals:hover,
+.vitals[aria-expanded="true"] { border-color: var(--md-outline); }
+.vitals:focus-visible { outline: 0; border-color: var(--md-primary); box-shadow: var(--glow); }
+.vitals svg { width: 44px; height: 20px; overflow: visible; }
+.vitals-label { display: none; }
+.vitals polyline { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.vitals .trace-base { stroke: var(--md-outline); }
+.vitals .trace-beat {
+  stroke: var(--md-primary);
+  stroke-dasharray: 26 74;
+  filter: var(--glow-drop);
+  animation: beat 1.8s linear infinite;
+}
+.vitals-state { min-width: 5ch; text-align: right; letter-spacing: 0.08em; color: var(--md-primary-text); text-shadow: var(--text-glow); }
+body.busy .vitals .trace-beat { animation-duration: 0.7s; }
+/* The connection's level (link.js): the beat slows as answers do, and stops when there are none. */
+.vitals[data-link="slow"] .trace-beat { animation-duration: 2.6s; }
+.vitals[data-link="weak"] .trace-beat { animation-duration: 3.4s; stroke: var(--md-error); }
+.vitals[data-link="weak"] .vitals-state,
+.vitals[data-link="lost"] .vitals-state { color: var(--md-error); }
+.vitals[data-link="lost"] .trace-beat { animation: none; stroke-dasharray: none; stroke: var(--md-error); opacity: 0.6; }
+.vitals[data-link="lost"] .vitals-state { animation: pulse 1s steps(2) infinite; }
+.link-panel { left: 12px; right: auto; width: min(360px, calc(100vw - 24px)); }
+.link-body { display: grid; gap: 10px; padding: 14px; }
+.link-body p { margin: 0; }
+.link-word { text-transform: uppercase; letter-spacing: 0.14em; color: var(--md-primary-text); text-shadow: var(--text-glow); }
+.link-word[data-link="weak"],
+.link-word[data-link="lost"] { color: var(--md-error); }
+
+@keyframes beat { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+
+
+/* Search: on phones it only appears on the Search page; on larger windows it stays in the bar. */
+.search { display: none; }
+body[data-page="search"] .search { display: flex; order: 3; flex: 1 1 100%; }
+
+.search {
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--md-outline);
+  background: var(--md-surface-container-low);
+  color: var(--md-on-surface-variant);
+}
+.search .material-symbols-sharp { color: var(--md-primary-text); font-size: 20px; }
+.search:focus-within { border-color: var(--md-primary); box-shadow: var(--glow); }
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--md-on-surface);
+  font: var(--type-body-large);
+  text-transform: uppercase;
+  caret-color: var(--md-primary);
+}
+.search input:focus-visible { outline: 0; box-shadow: none; }   /* the box glows instead */
+.search input::placeholder { color: var(--md-on-surface-variant); opacity: 1; }
+.search input::-webkit-search-cancel-button { filter: grayscale(1) brightness(0.7); }
+
+/* ---------- Navigation ---------- */
+
+/* Compact: bottom bar with four destinations. */
+.nav {
+  position: fixed;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: space-around;
+  align-items: stretch;
+  min-height: 64px;
+  padding: 0 0 env(safe-area-inset-bottom);
+  background: var(--md-surface-container-low);
+  border-top: 1px solid var(--md-outline);
+}
+
+.nav-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 48px;
+  min-height: 48px;
+  color: var(--md-on-surface-variant);
+  text-decoration: none;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking);
+  transition: color var(--dur-short) linear;
+}
+.nav-item:hover { color: var(--md-on-surface); }
+.nav-item .label {
+  max-width: 100%;
+  overflow: hidden;
+  font: var(--type-label-medium);
+  letter-spacing: var(--tracking);
+  white-space: nowrap;
+}
+/* Up to seven destinations share a phone's width, so their labels set tighter. */
+@media (max-width: 599px) {
+  .nav-item .label { font-size: 0.625rem; letter-spacing: 0.02em; }
+}
+/* German sub-label, like the bilingual signage in the game. Wide menu only. */
+.nav-item .sub { display: none; }
+
+.nav-item .pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 28px;
+}
+
+.nav-item[aria-current="page"] {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  box-shadow: var(--glow);
+}
+
+/* ---------- Notifications: bell, its list, and pop-ups (notify.js) ---------- */
+
+#logout { margin-left: 0; }
+.bell { margin-left: auto; }
+.bell-count {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  font: 400 0.625rem/16px var(--font);
+  text-align: center;
+  box-shadow: var(--glow);
+}
+.bell[aria-expanded="true"] { color: var(--md-primary-text); border-color: var(--md-outline); }
+
+.bell-panel {
+  position: absolute;
+  z-index: 25;
+  top: calc(100% + 6px);
+  right: max(12px, env(safe-area-inset-right, 0px));
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  border: 1px solid var(--md-outline);
+  background: var(--md-surface-container);
+  box-shadow: 0 0 0 4px var(--md-surface), 0 0 0 5px var(--md-outline-variant), 0 0 40px color-mix(in srgb, var(--md-primary) 14%, transparent);
+}
+.bell-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  font: var(--type-label-medium);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+.bell-head [lang="de"] { text-transform: none; letter-spacing: 0.1em; opacity: 0.75; }
+.bell-list { margin: 0; padding: 0; list-style: none; }
+.bell-list li > a,
+.bell-list li > div {
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--md-outline-variant);
+  color: var(--md-on-surface);
+  text-decoration: none;
+}
+.bell-list li > a:hover { background: var(--md-surface-container-high); }
+.bell-list .px { margin-top: 2px; color: var(--md-on-surface-variant); }
+.bell-list li.unread .px { color: var(--md-primary-text); filter: var(--glow-drop); }
+.bell-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font: var(--type-body-medium); }
+.bell-text b { font: var(--type-label-large); font-weight: 400; letter-spacing: var(--tracking); text-transform: uppercase; }
+.bell-text span { overflow-wrap: anywhere; color: var(--md-on-surface-variant); }
+.bell-text small { font: var(--type-label-medium); color: var(--md-on-surface-variant); opacity: 0.8; }
+.bell-empty { margin: 0; padding: 18px 14px; font: var(--type-body-medium); color: var(--md-on-surface-variant); }
+.bell-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; }
+
+/* Pop-ups: top right, under the top bar, clear of the player's controls and the snackbar. */
+.toasts {
+  position: fixed;
+  z-index: 28;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(340px, calc(100vw - 24px));
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 6px 10px 12px;
+  border: 1px solid var(--md-outline);
+  border-left: 4px solid var(--md-primary);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  text-decoration: none;
+  box-shadow: var(--glow), 0 6px 18px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  animation: toast-in var(--dur-long) var(--ease-standard);
+}
+.toast .px { flex: none; color: var(--md-primary-text); }
+.toast-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; font: var(--type-body-medium); }
+.toast-text b { font: var(--type-label-large); font-weight: 400; letter-spacing: var(--tracking); text-transform: uppercase; }
+.toast-text span { overflow-wrap: anywhere; color: var(--md-on-surface-variant); }
+.toast-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--md-on-surface-variant);
+  cursor: pointer;
+}
+.toast-close:hover { color: var(--md-primary-text); }
+.toast-close .material-symbols-sharp { font-size: 18px; }
+@keyframes toast-in { from { opacity: 0; transform: translateX(12px); } }
+
+/* ID tag at the foot of the menu. Wide windows only (see below). */
+.nav-tag { display: none; }
+
+/* ---------- Content ---------- */
+
+.content {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px 16px 112px;   /* room for the bottom bar and snackbar */
+}
+
+/* ---------- Loading indicator: segmented bar ---------- */
+
+.progress {
+  display: none;
+  position: fixed;
+  z-index: 40;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  overflow: hidden;
+  background: var(--md-primary-container);
+}
+body.busy .progress { display: block; }
+
+.progress-bar {
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: repeating-linear-gradient(to right, var(--md-primary) 0 8px, transparent 8px 11px);
+  box-shadow: var(--glow);
+  animation: scan 1.1s steps(12) infinite;
+}
+
+@keyframes scan {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+/* ---------- Snackbar: terminal message ---------- */
+
+.snackbar {
+  position: fixed;
+  z-index: 30;
+  left: 16px;
+  right: 16px;
+  bottom: 80px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 12px 16px 12px 14px;
+  border: 1px solid var(--md-primary);
+  border-left-width: 4px;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  font: var(--type-body-medium);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking);
+  box-shadow: var(--glow);
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition:
+    opacity var(--dur-medium) var(--ease-standard),
+    transform var(--dur-medium) var(--ease-standard);
+}
+.snackbar::before { content: "!! "; color: var(--md-primary-text); }
+.snackbar.show { opacity: 1; transform: none; }
+
+/* ---------- Medium windows: navigation rail ---------- */
+
+@media (min-width: 600px) {
+  .top-bar {
+    flex-wrap: nowrap;
+    padding: 0 24px;
+  }
+
+  .search,
+  body[data-page="search"] .search {
+    display: flex;
+    order: 0;
+    flex: 0 1 440px;
+    margin-left: auto;
+  }
+
+  .bell { margin-left: 0; }   /* the search box takes the free space */
+
+
+  .nav {
+    top: 57px;
+    right: auto;
+    bottom: 0;
+    width: 80px;
+    min-height: 0;
+    padding: 16px 0;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
+    background: var(--md-surface-container-low);
+    border-top: 0;
+    border-right: 1px solid var(--md-outline);
+  }
+
+  .nav-item {
+    flex: none;
+    width: 100%;
+    min-height: 60px;
+  }
+
+  .content { padding: 24px 24px 48px 104px; }   /* 80px rail + 24px margin */
+
+  .snackbar {
+    left: 104px;
+    right: 24px;
+    bottom: 24px;
+  }
+}
+
+/* ---------- Expanded windows: rail with labels, like a menu list ---------- */
+
+@media (min-width: 840px) {
+  .nav {
+    width: 252px;
+    padding: 20px 12px;
+    align-items: stretch;
+  }
+  .nav::before {
+    content: "MENU";
+    padding: 0 12px 10px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--md-outline-variant);
+    font: var(--type-label-medium);
+    letter-spacing: 0.24em;
+    color: var(--md-on-surface-variant);
+  }
+
+  .nav-item {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 12px;
+  }
+  .nav-item .label { font: var(--type-label-large); letter-spacing: 0.16em; }
+  .nav-item .pill { flex: none; width: 24px; height: 24px; }
+
+  /* Cursor marker on the selected row. */
+  .nav-item[aria-current="page"]::after {
+    content: "\25B6";
+    margin-left: -4px;
+    font-size: 0.625rem;
+  }
+
+  .nav-item .sub {
+    display: inline;
+    margin-left: auto;
+    font: var(--type-label-medium);
+    letter-spacing: 0.12em;
+    text-transform: none;
+    opacity: 0.6;
+  }
+
+  /* ID tag: a unit's identity card, with a barcode and a hazard stripe along the bottom. */
+  .nav-tag {
+    display: block;
+    margin-top: auto;
+    border: 1px solid var(--md-outline);
+    background: var(--md-surface-container);
+    font: var(--type-label-medium);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--md-on-surface-variant);
+  }
+  .nav-tag-head {
+    display: flex;
+    justify-content: space-between;
+    padding: 3px 8px;
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+    letter-spacing: 0.22em;
+  }
+  .nav-tag-head [lang="de"] { text-transform: none; letter-spacing: 0.1em; opacity: 0.75; }
+  .nav-tag-body { display: flex; align-items: center; gap: 10px; padding: 10px 8px 8px; }
+  .nav-tag-pic {
+    flex: none;
+    padding: 4px;
+    border: 1px solid var(--md-outline-variant);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+  }
+  .nav-tag-pic .px { width: 36px; height: 36px; }
+  .nav-tag dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; min-width: 0; margin: 0; }
+  .nav-tag dd { min-width: 0; margin: 0; overflow: hidden; color: var(--md-on-surface); text-overflow: ellipsis; white-space: nowrap; }
+  .tag-link::after { content: "OK"; color: var(--md-primary-text); text-shadow: var(--text-glow); }
+  body.busy .tag-link::after { content: "SYNC"; }
+  .nav-tag-code { padding: 0 8px 8px; }
+  .nav-tag-code .barcode { display: block; width: 100%; height: 16px; fill: var(--md-on-surface); opacity: 0.55; }
+  .nav-tag::after {
+    content: "";
+    display: block;
+    height: 6px;
+    background: repeating-linear-gradient(-45deg, var(--md-primary) 0 4px, transparent 4px 8px);
+    opacity: 0.75;
+  }
+
+  .content { padding-left: 284px; }   /* 252px rail + 32px margin */
+
+  .vitals { padding: 0 12px; gap: 10px; border-color: var(--md-outline-variant); }
+  .vitals-label { display: inline; }
+  .vitals svg { width: 96px; }
+  .link-panel { left: 182px; }
+
+  .snackbar { left: 284px; }
+}
+
+/* Short windows: the menu needs the room. */
+@media (min-width: 840px) and (max-height: 640px) {
+  .nav-tag { display: none; }
+}
+
+/* ---------- Accessibility switches (Settings, theme.js) ---------- */
+
+/* OpenDyslexic ships with wapa-box (SIL Open Font License, web/fonts). Browsers only download
+   it once the switch is on. */
+@font-face {
+  font-family: "OpenDyslexic";
+  src: url("../fonts/OpenDyslexic-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "OpenDyslexic";
+  src: url("../fonts/OpenDyslexic-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+:root[data-plain-font="on"] {
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, sans-serif;
+  --font-display: var(--font);
+}
+/* Wide letters, so less spacing between them (see below). */
+:root[data-dyslexic="on"] {
+  --font: "OpenDyslexic", system-ui, sans-serif;
+  --font-display: var(--font);
+  --tracking: 0.02em;
+}
+/* All-caps and wide letter spacing are harder to read with dyslexia, so this switch drops both. */
+:root[data-dyslexic="on"] *,
+:root[data-dyslexic="on"] *::before,
+:root[data-dyslexic="on"] *::after {
+  letter-spacing: 0.01em !important;
+  text-transform: none !important;
+}
+/* The wider letters need the menu's full width, so its German sub-labels make way. */
+:root[data-dyslexic="on"] .nav-item .sub { display: none; }
+
+:root[data-big-text="on"] { font-size: 125%; }
+
+:root[data-contrast="on"] {
+  --md-on-surface-variant: color-mix(in srgb, var(--c-text) 88%, var(--c-dim));
+  --md-outline: color-mix(in srgb, var(--c-accent) 75%, var(--c-text));
+  --md-outline-variant: color-mix(in srgb, var(--c-accent) 50%, var(--c-bg));
+}
+:root[data-contrast="on"] .media,
+:root[data-contrast="on"] .list-thumb { background-blend-mode: normal; }
+:root[data-contrast="on"] .detail-hero::after,
+:root[data-contrast="on"] body::before { display: none; }
+
+:root[data-calm="on"] *,
+:root[data-calm="on"] *::before,
+:root[data-calm="on"] *::after {
+  animation: none !important;
+  transition-duration: 1ms !important;
+}
+:root[data-calm="on"] body::before,
+:root[data-calm="on"] .enter::after { display: none; }
+
+/* Notched buttons clip an outline, so they lose the notch while focused. TV mode has it too. */
+:root[data-focus-ring="on"] :focus-visible,
+:root[data-tv="on"] :focus-visible {
+  outline: 3px solid var(--c-text) !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px var(--c-accent) !important;
+}
+:root[data-focus-ring="on"] .btn:focus-visible,
+:root[data-tv="on"] .btn:focus-visible { clip-path: none; }
+/* A text box the remote has only selected (remote.js): no cursor until OK starts typing. */
+[data-remote="parked"] { caret-color: transparent; }
+:root[data-tv="on"][data-pointer="hidden"],
+:root[data-tv="on"][data-pointer="hidden"] * { cursor: none !important; }
+
+:root[data-underline="on"] .content a:not(.btn, .card, .chip, .list-item, .dl-strip, .preset) {
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+
+:root[data-no-german="on"] [lang="de"] { display: none !important; }
+
+/* ---------- Motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

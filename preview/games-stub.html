@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Game (preview)</title>
+  <!-- The preview's stand-in for web/games/play.html: no emulator, it shows what EmulatorJS would
+       be given (games.js's gameConfig) and notes the keys it gets, for the browser tests. Its
+       saves go through web/games/saves.js as the real frame's do, to the preview's stand-in
+       server in the page around it; the game's own save is pretend (fake, set by a test). -->
+  <style>
+    html, body { margin: 0; height: 100%; background: #070505; color: #e8dcd0; font: 16px monospace; }
+    pre { padding: 16px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <pre id="out"></pre>
+  <script src="../web/js/core.js"></script>
+  <script src="../web/js/games.js"></script>
+  <script src="../web/games/saves.js"></script>
+  <script>
+    window.config = gameConfig(location.search);
+    window.keysSeen = [];
+    window.notes = [];
+    window.fake = null;   // the game's own save, as a test sets it (an array of bytes)
+    const out = document.getElementById('out');
+    out.textContent = `EmulatorJS would start with:\n${JSON.stringify(window.config, null, 2)}`;
+    document.addEventListener('keydown', e => window.keysSeen.push(e.key));
+    if (window.config) {
+      window.saves = gameSaveKeeper(window.config, parent.fetch.bind(parent), t => window.notes.push(t));
+      // As the game starts with no save of its own in this browser: the server's comes back, if any.
+      window.started = window.saves.begin(null).then(b => {
+        window.loadedSave = b ? Array.from(b) : null;
+        out.textContent += `\nSave from the server: ${window.loadedSave ? window.loadedSave.join(' ') : 'none'}`;
+      });
+      window.wapaGameLeave = () => { if (window.fake) window.saves.store(Uint8Array.from(window.fake), true); };
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A framed button; solid red while chosen by the remote or keyboard, dark red while pressed. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/signal_dark" />
+            <stroke android:width="2dp" android:color="@color/signal" />
+        </shape>
+    </item>
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/signal" />
+            <stroke android:width="2dp" android:color="@color/bone" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/panel" />
+            <stroke android:width="2dp" android:color="@color/signal" />
+        </shape>
+    </item>
+</selector>

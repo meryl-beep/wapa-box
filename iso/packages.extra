@@ -1,0 +1,11 @@
+# Added to archiso releng's packages.x86_64 by iso/build.sh: what wapa-box's installer needs.
+networkmanager
+greetd
+cage
+chromium
+wlr-randr
+mesa
+noto-fonts
+python
+jq
+git
