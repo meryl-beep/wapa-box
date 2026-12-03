@@ -2182,8 +2182,8 @@ button.card {
 .acc-perm-wide { justify-content: space-between; max-width: 720px; }
 .acc-level { min-width: 170px; }
 .acc-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--md-outline-variant); }
-/* "Allow sign-in without two-factor", on its own line under the account. */
-.acc-exempt { grid-column: 1 / -1; }
+/* "Allow sign-in without two-factor" and "Super admin", each on its own line under the account. */
+.acc-exempt, .acc-super { grid-column: 1 / -1; }
 .acc-folders { display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; }
 @media (max-width: 599px) { .acc-row { grid-template-columns: 1fr; } }
 .acc-text .status-tag.inline { margin-top: 0; }
