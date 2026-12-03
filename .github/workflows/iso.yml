@@ -24,7 +24,8 @@ jobs:
     steps:
       - name: Tools
         run: pacman -Syu --noconfirm --needed archiso git
-      # The repository uses git's SHA-256 object format, which actions/checkout can't fetch yet,
+      # The private repository uses git's SHA-256 object format (the public one SHA-1: the length of
+      # the commit id tells), which actions/checkout can't fetch yet,
       # so get the commit with plain git (as the Tests workflow does). The whole history isn't
       # needed: the image holds this commit, and wapa-box updates from GitHub after the install.
       - name: Get the code
@@ -32,7 +33,7 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git config --global --add safe.directory '*'
-          git init -q --object-format=sha256 src
+          git init -q --object-format="$([ ${#GITHUB_SHA} -eq 64 ] && echo sha256 || echo sha1)" src
           cd src
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" \
