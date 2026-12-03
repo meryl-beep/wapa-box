@@ -622,7 +622,10 @@ test('setup.sh shoko sets Shoko up through its API: its user, AniDB, the anime f
     if (p === '/api/v3/Init/Status') return send(200, { State: shoko.state, RequiresSetupToken: false });
     if (p === '/api/v3/Init/DefaultUser') { shoko.user = body; return send(200); }
     if (p === '/api/v3/Settings/AniDB/TestLogin') return send(200);
+    if (p === '/api/v3/Settings' && req.method === 'GET') return send(200, { AutoGroupSeries: !!shoko.grouped });
+    if (p === '/api/v3/Settings' && body?.[0]?.path === '/AutoGroupSeries') { shoko.grouped = body[0].value; return send(200); }
     if (p === '/api/v3/Settings') { shoko.settings = body; return send(200); }
+    if (p === '/api/v3/Action/RecreateAllGroups') { shoko.regrouped = true; return send(200); }
     if (p === '/api/v3/Init/CompleteSetup') { shoko.state = 'Started'; return send(200); }
     if (p === '/api/auth') return body.user === shoko.user.Username && body.pass === shoko.user.Password ? send(200, { apikey: 'shoko-key' }) : send(401, {});
     if (req.headers.apikey !== 'shoko-key') return send(401, {});
@@ -638,6 +641,7 @@ test('setup.sh shoko sets Shoko up through its API: its user, AniDB, the anime f
     assert.deepEqual(shoko.user, { Username: 'sam', Password: 'Shoko-Secret-9' });
     assert.deepEqual(shoko.settings, [{ op: 'replace', path: '/AniDb/Username', value: 'anidb-me' }, { op: 'replace', path: '/AniDb/Password', value: 'Adb-Secret-3' }]);
     assert.deepEqual(shoko.folders, [{ ID: 1, Name: 'Anime', Path: anime, WatchForNewFiles: true, DropFolderType: 'None' }]);
+    assert.deepEqual([shoko.grouped, shoko.regrouped], [true, true], "a show's seasons kept together, and the groups made again");
     // Signed in, then on for the anime library: first in its order, and mapped to Shoko's folder.
     const id = '01234567-89ab-cdef-0123-456789abcdef';
     assert.deepEqual(st.config[guid], { Url: sh.url, Username: 'sam', ApiKey: 'shoko-key', Other: 1,

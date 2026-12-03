@@ -1095,14 +1095,36 @@ shoko_link() {
   else
     note "There's no anime library yet; once there is, ./setup.sh shoko gives Shoko its folder."
   fi
-  if [[ $(jq -r '.ApiKey // empty' <<<"$cfg") == "$SHOKO_KEY" ]]; then ok "Jellyfin's Shoko plugin is signed in to Shoko"; return 0; fi
-  if K=$SHOKO_KEY U=${shoko_user:-} jq --arg u "${SHOKO%/}" '.Url = $u | .ApiKey = env.K | (if env.U != "" and has("Username") then .Username = env.U else . end)' <<<"$cfg" |
-     jf POST "/Plugins/$SHOKOFIN_GUID/Configuration" --data-binary @- >/dev/null; then
-    ok "Jellyfin's Shoko plugin is signed in to Shoko"
+  shoko_groups
+  # One show per Shoko group (a show's seasons together, as above), unless another layout was picked:
+  # AniDB_Anime is the plugin's own default, and makes each season a show of its own.
+  local want
+  want=$(K=$SHOKO_KEY U=${shoko_user:-} jq --arg u "${SHOKO%/}" '.Url = $u | .ApiKey = env.K
+    | (if env.U != "" and has("Username") then .Username = env.U else . end)
+    | (if has("DefaultLibraryStructure") and (.DefaultLibraryStructure // "AniDB_Anime") == "AniDB_Anime"
+       then .DefaultLibraryStructure = "Shoko_Groups" else . end)' <<<"$cfg") || return 1
+  if [[ $(jq -S . <<<"$want") == "$(jq -S . <<<"$cfg")" ]]; then ok "Jellyfin's Shoko plugin is signed in to Shoko, a show's seasons together"; return 0; fi
+  if jf POST "/Plugins/$SHOKOFIN_GUID/Configuration" --data-binary @- <<<"$want" >/dev/null; then
+    ok "Jellyfin's Shoko plugin is signed in to Shoko, a show's seasons together"
   else
     warn "Jellyfin didn't take the Shoko plugin's settings."
     return 1
   fi
+}
+# Shoko puts a show's seasons, sequels and films in one group (AutoGroupSeries, by AniDB's links
+# between them), so Jellyfin shows one show with its seasons, not a show per season. Off in Shoko
+# unless set; once on, the groups are made again. True when it's on.
+shoko_groups() {
+  local s
+  s=$(shoko_api GET /api/v3/Settings) || { note "Shoko didn't show its settings, so its grouping is left as it is."; return 1; }
+  [[ $(jq -r '.AutoGroupSeries // empty' <<<"$s") == true ]] && return 0
+  jq -e 'has("AutoGroupSeries")' <<<"$s" >/dev/null || { note "This Shoko has no AutoGroupSeries setting; its grouping is left as it is."; return 1; }
+  if ! shoko_api PATCH /api/v3/Settings --data-binary '[{"op": "replace", "path": "/AutoGroupSeries", "value": true}]' >/dev/null; then
+    warn "Shoko didn't take the setting that keeps a show's seasons together."
+    return 1
+  fi
+  shoko_api GET /api/v3/Action/RecreateAllGroups >/dev/null || shoko_api POST /api/v3/Action/RecreateAllGroups -d '' >/dev/null || true
+  ok "Shoko keeps a show's seasons together"
 }
 
 step_shoko() {

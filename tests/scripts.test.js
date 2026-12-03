@@ -974,6 +974,51 @@ test('setup.sh shoko can be left for later while its first-run setup is not done
   }
 });
 
+test('setup.sh shoko keeps a show\'s seasons together: Shoko groups them, and the plugin makes a show of each group; again, nothing', { skip: !shellOk }, async () => {
+  const sb = sandbox();
+  const sh = { settings: { AutoGroupSeries: false, AutoGroupSeriesUseScoreAlgorithm: false, AniDb: { Username: 'sam' } }, calls: [] };
+  const shoko = await serve((req, u, send) => {
+    if (u.pathname === '/api/v3/Init/Status') return send(200, { State: 'Started' });
+    if (req.headers.apikey !== 'shoko-key') return send(401, {});
+    sh.calls.push(`${req.method} ${u.pathname}`);
+    if (u.pathname === '/api/v3/Settings' && req.method === 'GET') return send(200, sh.settings);
+    // serve() drops the body; the only PATCH setup sends here is the grouping one.
+    if (u.pathname === '/api/v3/Settings' && req.method === 'PATCH') { sh.settings.AutoGroupSeries = true; return send(200, {}); }
+    if (u.pathname === '/api/v3/Action/RecreateAllGroups') return send(200, {});
+    if (u.pathname === '/api/v3/ManagedFolder') return send(200, [{ ID: 1, Name: 'Anime', Path: '/srv/media/anime' }]);
+    return send(404, {});
+  });
+  const st = { plugins: [plugin.AniList, plugin.Shoko], offered: offered(['AniList', 'Shoko']), libs: animeLibs(undefined),
+    config: { Url: shoko.url, Username: 'sam', ApiKey: 'shoko-key', DefaultLibraryStructure: 'AniDB_Anime', Libraries: [], LibraryFolders: [] } };
+  const jf = await animeJellyfin(st);
+  try {
+    const env = animeEnv(sb, jf, { WAPA_SHOKO: shoko.url, STUB_UNITS: 'shoko-server.service' });
+    let r = await setup(sb, 'shoko', ['admin', 'pw'], env);
+    assert.equal(sh.settings.AutoGroupSeries, true, r.out);
+    assert.ok(sh.calls.some(c => c.endsWith('/api/v3/Action/RecreateAllGroups')), 'the groups were made again');
+    assert.equal(st.config.DefaultLibraryStructure, 'Shoko_Groups');
+    assert.equal(st.config.ApiKey, 'shoko-key');
+    assert.match(r.out, /Shoko keeps a show's seasons together/);
+    assert.ok(!r.out.includes('shoko-key'), "Shoko's key stays out of the output");
+
+    // The plugin took the library over: Jellyfin now lists the plugin's own folder for it.
+    st.libs[2].Locations = [`/var/lib/jellyfin/Shokofin/VFS/${ANIME_ID_DASHED}`];
+    sh.calls.length = 0;
+    const saves = jf.calls.filter(c => c.path === `/Plugins/${SHOKOFIN}/Configuration`).length;
+    r = await setup(sb, 'shoko', ['admin', 'pw'], env);
+    assert.deepEqual(sh.calls.filter(c => /Settings|Action/.test(c) && !c.startsWith('GET /api/v3/Settings')), [], "Shoko's grouping wasn't changed again");
+    assert.equal(jf.calls.filter(c => c.path === `/Plugins/${SHOKOFIN}/Configuration`).length, saves, 'nor in the plugin');
+
+    // A layout someone picked (TMDB's) is theirs.
+    st.config.DefaultLibraryStructure = 'TMDB_SeriesAndMovies';
+    r = await setup(sb, 'shoko', ['admin', 'pw'], env);
+    assert.equal(st.config.DefaultLibraryStructure, 'TMDB_SeriesAndMovies', r.out);
+  } finally {
+    jf.server.close();
+    shoko.server.close();
+  }
+});
+
 // ---------- The anime library's metadata order, and Jellyfin's Shoko plugin (./setup.sh anime) ----------
 
 const SHOKOFIN = '5216ccbf-d24a-4eb3-8a7e-7da4230b7052';
