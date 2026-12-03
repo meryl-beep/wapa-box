@@ -149,3 +149,24 @@ test('the System page names who signs in without two-factor, never an admin', ()
   assert.equal(exemptLine(['Ines']), 'Sign in without two-factor: Ines');
   assert.equal(exemptLine([]), 'Every account needs two-factor from outside.');
 });
+
+test('away from home: the System page and packages say why they wait, and how long they stay open', () => {
+  const { remoteGate, remoteLeftText, remoteUnlockMessage } = require('../web/js/security.js');
+  const away = { home: false, admin: true, super: true, twofactor: true, anySuper: true, left: 0 };
+  assert.equal(remoteGate(null), null, 'an older install: the pages say it themselves');
+  assert.equal(remoteGate({ ...away, home: true }), null, 'at home nothing changes');
+  assert.equal(remoteGate({ ...away, admin: false }), null, 'not an admin: the pages say so');
+  assert.match(remoteGate({ ...away, super: false }).title, /home only/);
+  assert.equal(remoteGate({ ...away, super: false }).unlock, undefined);
+  assert.equal(remoteGate({ ...away, twofactor: false }).link, true);
+  const locked = remoteGate(away);
+  assert.equal(locked.unlock, true);
+  assert.match(locked.text, /20 minutes/);
+  assert.equal(remoteGate({ ...away, left: 600 }), null, 'open now');
+  assert.equal(remoteLeftText(1200), 'Open from outside for 20 more minutes');
+  assert.equal(remoteLeftText(30), 'Open from outside for 1 more minute');
+  assert.match(remoteUnlockMessage({ status: 401, data: { error: 'bad_login' } }), /password/);
+  assert.match(remoteUnlockMessage({ status: 403, data: { error: 'bad_code' } }), /code/);
+  assert.match(remoteUnlockMessage({ status: 429, data: { error: 'slow_down', retryAfter: 120 } }), /Wait 2 minutes/);
+  assert.match(remoteUnlockMessage({ status: 0, data: null }), /reach/);
+});

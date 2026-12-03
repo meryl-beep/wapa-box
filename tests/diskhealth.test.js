@@ -472,8 +472,9 @@ test('nginx.conf serves disks.json with the other admin reports', () => {
   assert.ok(loc, 'the admin reports location');
   assert.match(loc, /\|disks\\\.json\)\$/);
   const block = CONF.slice(CONF.indexOf(loc), CONF.indexOf('}', CONF.indexOf('auth_request', CONF.indexOf(loc))) + 400);
-  assert.match(block, /if \(\$wapa_home = 0\) \{\s*return 404;/);
-  assert.match(block, /auth_request \/_admin;/);
+  // At home for admins; from outside only for a super admin who signed in again (the gate decides).
+  assert.doesNotMatch(block, /return 404;/);
+  assert.match(block, /auth_request \/_admin_gate;/);
   assert.match(block, /alias \/var\/lib\/wapa-box\/\$1;/);
 });
 
@@ -483,6 +484,7 @@ function site({ port, dir, jf, home }) {
   let s = CONF.split('\n').filter(l => !l.includes('#@SEERR ') && !l.includes('#@TR ')).join('\n')
     .replace(/@PORT@/g, String(port)).replace(/@ROOT@/g, dir)
     .replaceAll('http://127.0.0.1:8096/', `http://127.0.0.1:${jf}/`)
+    .replaceAll('http://unix:/run/wapa-box-auth/auth.sock:', `http://127.0.0.1:${jf}`)
     .replace('alias /var/lib/wapa-box/$1;', `alias ${dir}/$1;`);
   if (!home) s = s.replace('127.0.0.0/8 1;', '127.0.0.0/8 0;');
   return s;
@@ -499,11 +501,14 @@ http { access_log off; ${temp} include ${dir}/site.conf; }
   return path.join(dir, 'nginx.conf');
 }
 
-test('nginx: /status/disks.json for admins at home, nobody else', { skip: !NGINX && 'nginx is not installed' }, async () => {
-  // Jellyfin's /Repositories: 200 for an admin's token, 403 for anyone else's, 401 without one.
+test('nginx: /status/disks.json for admins at home, from outside only for a super admin signed in again', { skip: !NGINX && 'nginx is not installed' }, async () => {
+  // The sign-in service's /auth/admin-gate: at home 204 for an admin; from outside (no X-Real-IP
+  // at home) only for "open", a super admin who signed in again. 401 without a sign-in.
+  let away = false;
   const jf = http.createServer((req, res) => {
     const token = /Token="(\w+)"/.exec(req.headers.authorization || '')?.[1];
-    res.writeHead(!token ? 401 : token === 'admin' ? 200 : 403, { 'Content-Type': 'application/json' }).end('[]');
+    if (req.url !== '/auth/admin-gate') return res.writeHead(404).end();
+    res.writeHead(!token ? 401 : (away ? token === 'open' : ['admin', 'open'].includes(token)) ? 204 : 403).end();
   });
   await new Promise(r => jf.listen(0, '127.0.0.1', r));
   const get = (port, token) => new Promise((resolve, reject) => {
@@ -516,6 +521,7 @@ test('nginx: /status/disks.json for admins at home, nobody else', { skip: !NGINX
   });
   try {
     for (const home of [true, false]) {
+      away = !home;
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wapa-disks-ngx-'));
       fs.chmodSync(dir, 0o755);
       fs.writeFileSync(path.join(dir, 'disks.json'), JSON.stringify({ checked: 'now', filesystems: [], disks: [], warnings: [] }));
@@ -538,8 +544,9 @@ test('nginx: /status/disks.json for admins at home, nobody else', { skip: !NGINX
           assert.equal((await get(port, 'user')).status, 403, 'not an admin');
           assert.equal((await get(port)).status, 401, 'not signed in');
         } else {
-          assert.equal((await get(port, 'admin')).status, 404, 'an admin away from home');
-          assert.equal((await get(port)).status, 404);
+          assert.equal((await get(port, 'admin')).status, 403, 'an admin away from home, not signed in again');
+          assert.equal((await get(port)).status, 401);
+          assert.equal((await get(port, 'open')).status, 200, 'a super admin who signed in again');
         }
       } finally {
         ngx.kill('SIGQUIT');

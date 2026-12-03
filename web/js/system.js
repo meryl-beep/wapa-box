@@ -29,6 +29,82 @@ async function sysRequest(path, method = 'GET') {
   return { status: res.status, data };
 }
 const sysState = () => sysRequest('/status/system/state');
+
+// ---------- From outside: super admins (security.js has the requests and the words) ----------
+
+// The second sign-in away from home, in a dialog: resolves true once it worked.
+let remoteDialog = null;
+function remoteUnlockDialog() {
+  if (!remoteDialog) {
+    remoteDialog = document.createElement('dialog');
+    remoteDialog.className = 'request-dialog';
+    remoteDialog.addEventListener('click', e => { if (e.target === remoteDialog) remoteDialog.close(); });
+    document.body.append(remoteDialog);
+  }
+  remoteDialog.innerHTML = `
+    <form method="dialog" class="request-panel" id="remote-form">
+      <div class="login-head" aria-hidden="true"><span>Away from home</span><span>Sign in again</span></div>
+      <h2 class="headline-small">Sign in again</h2>
+      <p class="body-medium">The System page and packages change the server itself, so from outside they need your password and a two-factor code once more. They stay open for 20 minutes, on this device only.</p>
+      <label class="field"><span class="label-medium">Password for ${esc(session?.name || 'your account')}</span>
+        <input name="pw" type="password" autocomplete="current-password" required maxlength="256"></label>
+      <label class="field"><span class="label-medium">Two-factor code</span>
+        <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="64" spellcheck="false"></label>
+      <p class="body-medium sys-status" id="remote-msg" role="status" data-tone="bad"></p>
+      <div class="actions">
+        <button class="btn btn-filled state" type="submit" value="go">Sign in</button>
+        <button class="btn btn-tonal state" type="button" value="close" id="remote-cancel">Cancel</button>
+      </div>
+    </form>`;
+  if (!remoteDialog.open) remoteDialog.showModal();
+  const form = remoteDialog.querySelector('form');
+  return new Promise(resolve => {
+    let done = false;
+    const finish = ok => { if (!done) { done = true; resolve(ok); } };
+    remoteDialog.querySelector('#remote-cancel').onclick = () => remoteDialog.close();
+    remoteDialog.onclose = () => finish(false);
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const btn = form.querySelector('[type=submit]');
+      btn.disabled = true;
+      const r = await remoteUnlockRequest(form.pw.value, form.code.value.trim());
+      btn.disabled = false;
+      if (r.status === 200) { finish(true); remoteDialog.close(); return; }
+      form.code.value = '';
+      if (r.data?.error === 'bad_login') form.pw.value = '';
+      $('#remote-msg').textContent = remoteUnlockMessage(r);
+    };
+  });
+}
+
+// A page that remoteGate says can't be used yet: the reason, and the sign-in button when it
+// helps. again(): the page from the start, once it's open.
+function remoteGateShow(view, head, gate, again) {
+  view.innerHTML = `<div class="enter">${head}${emptyState(gate.icon, gate.title, gate.text)}
+    ${gate.unlock ? '<div class="actions"><button class="btn btn-filled state" type="button" id="remote-unlock"><span class="material-symbols-sharp" aria-hidden="true">lock_open</span>Sign in again</button></div>' : ''}
+    ${gate.link ? '<p class="body-medium section-note"><a href="#/settings">Settings → Sign-in security</a></p>' : ''}</div>`;
+  const b = view.querySelector('#remote-unlock');
+  if (b) b.onclick = async () => { if (await remoteUnlockDialog()) again(); };
+}
+
+// While open from outside: a line at the top of the page, with Close now, and the page again
+// when the time is up (it then asks to sign in again). page: its name in the address.
+function remoteBarShow(view, state, page, again) {
+  if (!state || state.home || !(state.left > 0)) return;
+  const bar = document.createElement('p');
+  bar.className = 'notice remote-bar';
+  bar.innerHTML = `<span class="material-symbols-sharp" aria-hidden="true">lock_open</span>
+    <span>${esc(remoteLeftText(state.left))}</span>
+    <button class="btn btn-tonal btn-small state" type="button">Close now</button>`;
+  view.querySelector('.enter h1')?.after(bar);
+  bar.querySelector('button').onclick = async () => { await remoteLock(); again(); };
+  const timer = setTimeout(() => { if (bar.isConnected && document.body.dataset.page === page) again(); }, state.left * 1000 + 1000);
+  const tick = setInterval(() => {
+    if (!bar.isConnected) { clearInterval(tick); clearTimeout(timer); return; }
+    state.left = Math.max(0, state.left - 30);
+    bar.querySelector('span:nth-child(2)').textContent = remoteLeftText(state.left);
+  }, 30000);
+}
 const sysStatus = async () => (await sysRequest('/status/system-update.json')).data;
 
 // Reads the update's output a piece at a time: only what's new since the last read.
@@ -270,8 +346,10 @@ async function systemPage(view) {
   const head = `
     <p class="kicker">// Maintenance · Server</p>
     <h1 class="headline-large">System</h1>`;
-  const first = await sysState();
+  const [first, away] = await Promise.all([sysState(), remoteState()]);
   if (first.status === 401 || first.status === 403) {
+    const gate = remoteGate(away);
+    if (gate) { remoteGateShow(view, head, gate, () => route()); return; }
     view.innerHTML = `<div class="enter">${head}${emptyState('idcard', 'System updates are for admins',
       'Ask whoever runs this server to make your Jellyfin account an administrator.')}</div>`;
     return;
@@ -383,6 +461,7 @@ async function systemPage(view) {
         <div id="sys-tools-log"></div>
       </section>
     </div>`;
+  remoteBarShow(view, away, 'system', () => route());
 
   const els = {
     link: $('#sys-linkstate'), waiting: $('#sys-waiting'), run: $('#sys-run'), wapa: $('#sys-wapa'), check: $('#sys-check'),

@@ -1741,6 +1741,8 @@ test('nginx passes the wapa-box update and the automatic updates setting on for 
     // Like Jellyfin 10.11+ with legacy authorization off: only Authorization: MediaBrowser counts.
     const token = /^MediaBrowser .*Token="(\w+)"/.exec(req.headers.authorization || '')?.[1];
     if (req.url === '/Repositories') return res.writeHead(!token ? 401 : token === 'admin' ? 200 : 403).end('[]');
+    // The sign-in service's gate (/_admin_gate): at home, any admin.
+    if (req.url === '/auth/admin-gate') return res.writeHead(!token ? 401 : token === 'admin' ? 204 : 403).end();
     seen.push(`${req.method} ${req.url}`);
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
   });
@@ -1751,7 +1753,8 @@ test('nginx passes the wapa-box update and the automatic updates setting on for 
   const site = fs.readFileSync(path.join(root, 'nginx.conf'), 'utf8').split('\n').filter(l => !/#@(SEERR|SEERRJOBS|TR) /.test(l)).join('\n')
     .replace(/@PORT@/g, String(port)).replace(/@ROOT@/g, dir)
     .replaceAll('http://unix:/run/wapa-box-trigger.sock:', `http://127.0.0.1:${stub.address().port}`)
-    .replaceAll('http://127.0.0.1:8096/Repositories', `http://127.0.0.1:${stub.address().port}/Repositories`);
+    .replaceAll('http://127.0.0.1:8096/Repositories', `http://127.0.0.1:${stub.address().port}/Repositories`)
+    .replaceAll('http://unix:/run/wapa-box-auth/auth.sock:', `http://127.0.0.1:${stub.address().port}`);
   fs.writeFileSync(path.join(dir, 'site.conf'), site);
   fs.writeFileSync(path.join(dir, 'index.html'), 'wapa-box');
   const temp = ['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi'].map(k => `${k}_temp_path ${path.join(dir, k)};`).join(' ');
@@ -1990,7 +1993,7 @@ test('the server tools log stays under its cap', { skip: !shellOk }, async () =>
 
 // nginx in front of the server tools: home only, then the sign-in service's admin-and-two-factor
 // answer; the admin it names (not whatever the browser sent) reaches the socket.
-test('nginx passes the server tools on only at home, for admins with two-factor', { skip: !NGINX && 'nginx is not installed' }, async () => {
+test('nginx passes the server tools on for admins with two-factor; from outside, packages only, as the sign-in service decides', { skip: !NGINX && 'nginx is not installed' }, async () => {
   const seen = [];
   const stub = http.createServer((req, res) => {
     const token = /^MediaBrowser .*Token="(\w+)"/.exec(req.headers.authorization || '')?.[1];
@@ -2063,9 +2066,16 @@ http { access_log off; ${temp} include ${dir}/site.conf; }
       assert.equal(seen.length, 3, 'other shapes never reach the socket');
     });
     await site(false, async ask => {
-      assert.equal(await ask('POST', '/status/tools/pkg/install/htop', 'boss2fa'), 404, 'away from home');
-      assert.equal(await ask('GET', '/status/tools/job', 'boss2fa'), 404);
-      assert.equal(seen.length, 3, 'nothing reached the socket from away');
+      // Packages ask the sign-in service, which lets a super admin who signed in again through
+      // (the stand-in: boss2fa); the other tools stay home-only.
+      assert.equal(await ask('POST', '/status/tools/pkg/install/htop', 'boss'), 403, 'not let through from away');
+      assert.equal(seen.length, 3, 'nothing reached the socket');
+      assert.equal(await ask('POST', '/status/tools/pkg/install/htop', 'boss2fa'), 200, 'a super admin signed in again');
+      assert.equal(seen.length, 4);
+      for (const p of ['/status/tools/shares', '/status/tools/drives', '/status/tools/wifi', '/status/tools/bluetooth', '/status/tools/vpn', '/status/tools/files/roots', '/status/system/perms']) {
+        assert.equal(await ask('GET', p, 'boss2fa'), 404, `${p} stays home-only`);
+      }
+      assert.equal(seen.length, 4, 'nothing else reached the socket from away');
     });
   } finally {
     stub.close();

@@ -1,6 +1,6 @@
 ## Shares and backups (server tools)
 
-The **Server tools** page (`#/tools`; admins with two-factor on, at home only) has a **Shares**, a **Backups**, a **Drives** and a **VPN** tab beside Packages (Drives: see [Adding a drive](#adding-a-drive-server-tools); the VPN tab: see [VPN for downloads](Downloads#vpn-for-downloads)). Every action goes in `/var/log/wapa-box/admin-tools.log`.
+The **Server tools** page (`#/tools`; admins with two-factor on, at home; from outside, Packages only, for super admins: see [Super admins](#super-admins)) has a **Shares**, a **Backups**, a **Drives** and a **VPN** tab beside Packages (Drives: see [Adding a drive](#adding-a-drive-server-tools); the VPN tab: see [VPN for downloads](Downloads#vpn-for-downloads)). Every action goes in `/var/log/wapa-box/admin-tools.log`.
 
 **Shares (Samba)** are off unless you install with `--with-samba` (or say yes in `./setup.sh install`; `--without-samba` stops Samba again, and it stays installed). The shares are Media (`/srv/media`), Downloads (`DOWNLOAD_DIR`), and each Jellyfin library folder outside those, all read-only until an admin makes one writable. Only the home network can connect: `hosts allow` is `HOME_NETS` and the server itself, and with the firewall on, port 445 is open from home only. SMB2 and newer, no guests, multichannel on for the 10 GbE card (the disks are the limit, not Samba). Signing in takes a **share user**: a name and password made on the Shares tab, separate from Jellyfin's accounts (on the server it's a user with no shell and no home, in the `media` group). The password goes from the page to Samba's `smbpasswd` on its input, never on a command line or in a log. `/etc/samba/smb.conf` is wapa-box's while its first line says so; delete that line to keep your own, and include `/etc/samba/wapa-box-shares.conf` from it.
 
@@ -39,3 +39,9 @@ Each drive goes in `/etc/fstab` by UUID with `nofail` (backed up to `/etc/fstab.
 
 Pairing uses BlueZ's "no input, no output" agent: controllers, remotes, headphones and most keyboards pair with nothing to type. Headphones pair, but the TV screen's sound still goes to the TV. A server without Bluetooth can use a USB Bluetooth adapter. **USB** remotes and controllers need nothing here: plug them in and they work.
 
+
+## Super admins
+
+A **super admin** can use the **System page** (status, updates, Repair, restarts, automatic updates, the reports) and **Server tools → Packages** from outside the home network. Away from home, both ask for a **second sign-in** first: the account's password and a two-factor code again. That opens them for **20 minutes**, for that one sign-in on that one device; **Close now** on the page shuts them sooner, and restarting the sign-in service shuts them all. Everything else (Shares, Backups, Drives, Files, Bluetooth, Network, VPN, Minecraft, account permissions) stays home-only, as before. A super admin needs two-factor on and must be a Jellyfin admin; losing either closes it at once.
+
+Super admins are made on the **Accounts** page (an admin's **Super admin** switch), only from home and only by a super admin. While there is none, any admin at home may make the first, and setup (`./setup.sh`, the installer) makes the admin it signs in with the first one. Nothing changes at home: the System page is still for every admin there, and the other tools for admins with two-factor.

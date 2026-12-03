@@ -92,9 +92,15 @@ async function toolsPage(view, query = '') {
     <p class="kicker">// Maintenance · Server tools</p>
     <h1 class="headline-large">Server tools</h1>`;
   // The Minecraft tab is there only when the server says Minecraft is installed (asked alongside).
-  const [first, mcFirst] = await Promise.all([sysRequest('/status/tools/job'),
-    typeof mcSectionHtml === 'function' ? sysRequest('/status/tools/mc') : null]);
-  const mcOn = mcFirst?.status === 200 && mcFirst.data?.installed === true;
+  const [first, mcFirst, away] = await Promise.all([sysRequest('/status/tools/job'),
+    typeof mcSectionHtml === 'function' ? sysRequest('/status/tools/mc') : null, remoteState()]);
+  // Away from home, a super admin who signed in again gets Packages; the other tools stay home-only.
+  const atHome = !away || away.home;
+  const mcOn = atHome && mcFirst?.status === 200 && mcFirst.data?.installed === true;
+  if (first.status === 401 || first.status === 403) {
+    const rg = remoteGate(away);
+    if (rg) { remoteGateShow(view, head, rg, () => route()); return; }
+  }
   const gate = toolsGate(first.status, first.status === 401 || first.status === 403 ? await toolsTwofa() : null);
   if (gate) {
     view.innerHTML = `<div class="enter">${head}${emptyState(gate.icon, gate.title, gate.text)}
@@ -105,7 +111,7 @@ async function toolsPage(view, query = '') {
   view.innerHTML = `
     <div class="enter">
       ${head}
-      <p class="body-medium muted">For admins with two-factor on, from home. One action runs at a time, and each is written to the log below.</p>
+      <p class="body-medium muted">${atHome ? 'For admins with two-factor on, from home.' : 'Away from home, only Packages works here; the other tools are for home.'} One action runs at a time, and each is written to the log below.</p>
       <div class="chips tools-tabs" role="group" aria-label="Server tools" id="tools-tabs"></div>
       <section class="sys-box" data-tools-tab="packages" aria-label="Packages" id="pkg-box">
         <div class="login-head" aria-hidden="true"><span>Packages</span><span>Official repositories</span></div>
@@ -137,12 +143,12 @@ async function toolsPage(view, query = '') {
         <p class="body-medium sys-status" id="pkg-status" role="status"></p>
         <pre class="sys-log" id="pkg-log" tabindex="0" aria-label="Output" hidden></pre>
       </section>
-      <section class="sys-box" data-tools-tab="files" aria-label="Files" id="files-box" hidden></section>
-      ${typeof nasSectionsHtml === 'function' ? nasSectionsHtml() : ''}
-      ${typeof driveSectionHtml === 'function' ? driveSectionHtml() : ''}
-      ${typeof btSectionHtml === 'function' ? btSectionHtml() : ''}
-      ${typeof wifiSectionHtml === 'function' ? wifiSectionHtml() : ''}
-      ${typeof vpnSectionHtml === 'function' ? vpnSectionHtml() : ''}
+      ${atHome ? '<section class="sys-box" data-tools-tab="files" aria-label="Files" id="files-box" hidden></section>' : ''}
+      ${atHome && typeof nasSectionsHtml === 'function' ? nasSectionsHtml() : ''}
+      ${atHome && typeof driveSectionHtml === 'function' ? driveSectionHtml() : ''}
+      ${atHome && typeof btSectionHtml === 'function' ? btSectionHtml() : ''}
+      ${atHome && typeof wifiSectionHtml === 'function' ? wifiSectionHtml() : ''}
+      ${atHome && typeof vpnSectionHtml === 'function' ? vpnSectionHtml() : ''}
       ${mcOn ? mcSectionHtml() : ''}
       <section class="sys-box" aria-label="Server tools log">
         <div class="login-head" aria-hidden="true"><span>Log</span><span>admin-tools.log</span></div>
@@ -150,6 +156,7 @@ async function toolsPage(view, query = '') {
       </section>
     </div>`;
 
+  remoteBarShow(view, away, 'tools', () => route());
   const page = view.querySelector('.enter');   // listeners go on it, so they leave with the page
   const list = $('#pkg-list');
   let tab = 'search';
@@ -167,7 +174,7 @@ async function toolsPage(view, query = '') {
   // A tab was shown (the tab bar is nastools.js's toolsTabs): Files starts when first shown.
   function showFiles(name) {
     history.replaceState(null, '', name === 'files' || name === 'vpn' || name === 'minecraft' ? `#/tools?${name}` : '#/tools');
-    if (name === 'files' && !files) {
+    if (name === 'files' && !files && atHome) {
       files = filesBox($('#files-box'), { jobStarted(id, action, target) { started(id, action, target); } });
       files.showJob(job);
     }
@@ -385,11 +392,11 @@ async function toolsPage(view, query = '') {
   page.addEventListener('submit', e => { if (e.target.id === 'pkg-filter') e.preventDefault(); });
 
   // Shares and Backups (nastools.js), and the tabs over the sections (#/tools?files opens Files).
-  const nas = typeof nasMount === 'function' ? nasMount(page, { start, busy, refreshLog }) : null;
-  const vpn = typeof vpnMount === 'function' ? vpnMount(page, { start, busy, refreshLog }) : null;
-  const drives = typeof driveMount === 'function' ? driveMount(page, { start, busy, refreshLog }) : null;
-  const bt = typeof btMount === 'function' ? btMount(page, { start, busy, refreshLog }) : null;
-  const wifi = typeof wifiMount === 'function' ? wifiMount(page, { busy, refreshLog }) : null;
+  const nas = typeof nasMount === 'function' && atHome ? nasMount(page, { start, busy, refreshLog }) : null;
+  const vpn = typeof vpnMount === 'function' && atHome ? vpnMount(page, { start, busy, refreshLog }) : null;
+  const drives = typeof driveMount === 'function' && atHome ? driveMount(page, { start, busy, refreshLog }) : null;
+  const bt = typeof btMount === 'function' && atHome ? btMount(page, { start, busy, refreshLog }) : null;
+  const wifi = typeof wifiMount === 'function' && atHome ? wifiMount(page, { busy, refreshLog }) : null;
   const mc = mcOn ? mcMount(page, { start, busy, refreshLog, status: mcFirst.data }) : null;
   if (query === 'files' || query === 'vpn' || query === 'drives' || query === 'bluetooth' || query === 'network' || (query === 'minecraft' && mc)) { try { sessionStorage.setItem('wapa-tools-tab', query); } catch {} }
   if (typeof toolsTabs === 'function') toolsTabs(page, tab => { nas?.show(tab); drives?.show(tab); bt?.show(tab); wifi?.show(tab); vpn?.show(tab); mc?.show(tab); showFiles(tab); });

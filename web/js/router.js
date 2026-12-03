@@ -107,10 +107,14 @@ async function route() {
   routeCount++;
   // Requests appear in the menu once Jellyseerr answers through the proxy.
   seerrStatus().then(st => { $('[data-nav="requests"]').hidden = !st.ready || !session; });
-  // The System button shows for Jellyfin admins (the server answers only them); asked once.
+  // The System button shows for Jellyfin admins (the server answers only them), and away from
+  // home for super admins, who sign in again there to use it (security.js); asked once.
   if (sysAdmin === null) {
     sysAdmin = false;
-    sysState().then(r => { sysAdmin = r.status === 200; $('#sys-link').hidden = !sysAdmin || !session; });
+    sysState().then(async r => {
+      sysAdmin = r.status === 200 || (r.status === 403 && (await remoteState())?.super === true);
+      $('#sys-link').hidden = !sysAdmin || !session;
+    });
   } else {
     $('#sys-link').hidden = !sysAdmin;
   }

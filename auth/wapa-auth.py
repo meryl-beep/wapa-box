@@ -32,10 +32,26 @@
 #        (with minLength), 403 bad_code, 409 no_setup (start first, or it took too long)
 #   Both: 404 bad_link (wrong, expired, or used: the same answer for each), 403 https_required,
 #        429 slow_down, 503 setup_unavailable. Neither needs a sign-in.
-# For nginx, in front of the server tools (auth_request), which are for admins at home only:
-#   GET  /auth/admin-tools          204 for a Jellyfin admin with two-factor on, with headers
-#        X-Wapa-User-Id and X-Wapa-User for the tools' log; 401 no sign-in; 403 not_admin or
-#        twofactor_off. Kept a few seconds per token.
+# For nginx, in front of the server tools (auth_request), which are for admins at home, and some
+# of them for super admins from outside too:
+#   GET  /auth/admin-tools          at home, 204 for a Jellyfin admin with two-factor on, with
+#        headers X-Wapa-User-Id and X-Wapa-User for the tools' log; 401 no sign-in; 403
+#        not_admin or twofactor_off. Who a token is, is kept a few seconds per token.
+#   GET  /auth/admin-gate           the same for the System page and its reports, where at home
+#        any Jellyfin admin is enough (two-factor or not), as it always was.
+#        From outside, both: 204 only for a super admin with two-factor on whose sign-in has
+#        signed in again (below) in the last REMOTE_FOR seconds; else 403 not_super or
+#        remote_locked. nginx sends only the tools that work from outside here at all.
+# Super admins (access.json), and the server tools from outside:
+#   GET  /auth/remote               {"home", "admin", "super", "twofactor", "anySuper", "left"}
+#        for the signed-in account; left: seconds its remote tools stay open for this sign-in
+#   POST /auth/remote/unlock {"Pw", "Code"}   {"left"}: a super admin signs in again, password
+#        and code, which opens them for this sign-in alone; 401 bad_login, 403 not_super |
+#        twofactor_off | bad_code, 429 slow_down. Kept in memory: a restart asks again.
+#   POST /auth/remote/lock          204: closes them again for this sign-in
+#   POST /auth/super/<account id> {"On"}   {"super"}: makes an admin a super admin, or not. At
+#        home only, by a super admin (by any admin while there is none yet); 403 home_only |
+#        not_super, 409 not_admin. GET /auth/2fa/users lists them as "super".
 # For nginx, in front of /seerr/ from outside (auth_request):
 #   GET  /auth/session              204 when the request's Jellyfin token is good and its account
 #        has two-factor on (or is exempt), else 401. Answers are kept SESSION_FOR seconds per
@@ -138,6 +154,9 @@ REQUIRE_HTTPS = os.environ.get('WAPA_REQUIRE_HTTPS', '0').strip() == '1'
 # so one added while the service runs is used without restarting it.
 JF_KEY_FILE = os.environ.get('WAPA_JF_KEY_FILE', '')
 SESSION_FOR = float(os.environ.get('WAPA_AUTH_SESSION_FOR', '60'))     # seconds
+# Away from home, a super admin's second sign-in (password and code again) opens the server tools
+# that work from outside, for this long (seconds), for that one sign-in only.
+REMOTE_FOR = float(os.environ.get('WAPA_AUTH_REMOTE_FOR', str(20 * 60)))
 # Cast links: how long one lasts beyond the item's own running time (seconds), and the HTTPS
 # address a TV loads them from (install.sh sets https://<HTTPS_NAME> when HTTPS is on). A
 # Chromecast plays only from HTTPS with a real certificate, so without it there is no address.
@@ -459,8 +478,10 @@ def link_hash(token):
 
 class Access:
     """What admins decided per account, in access.json:
-    {"users": {id: {"exempt": true, "setup": {"hash", "expires", "pending": {"secret", "at"}}}}}
+    {"users": {id: {"exempt": true, "super": true, "setup": {"hash", "expires", "pending": {"secret", "at"}}}}}
     "exempt": may sign in from outside without two-factor (never honored for an admin).
+    "super": a super admin, who may use some server tools from outside after signing in again
+    (honored only while the account is an admin with two-factor on).
     "setup": a one-time setup link; only the token's hash is kept, so the file can't be used to
     redeem it. Kept apart from auth.json, so resetting or switching off two-factor leaves these
     alone. A damaged file is set aside and the service starts with no exemptions and no links,
@@ -493,6 +514,8 @@ class Access:
             user.pop('setup', None)
         if not user.get('exempt'):
             user.pop('exempt', None)
+        if not user.get('super'):
+            user.pop('super', None)
         users = dict(self.users)
         if user:
             users[uid] = user
@@ -514,6 +537,20 @@ class Access:
             user = self.users.get(uid, {})
             if (user.get('exempt') is True) != on:
                 self.put(uid, {**user, 'exempt': on})
+
+    def is_super(self, uid):
+        with self.lock:
+            return self.users.get(uid, {}).get('super') is True
+
+    def super_ids(self):
+        with self.lock:
+            return sorted(uid for uid, user in self.users.items() if user.get('super') is True)
+
+    def set_super(self, uid, on):
+        with self.lock:
+            user = self.users.get(uid, {})
+            if (user.get('super') is True) != on:
+                self.put(uid, {**user, 'super': on})
 
     def setup_links(self):
         """{id: expires} for the links that still work."""
@@ -617,6 +654,38 @@ class Sessions:
             while len(self.kept) >= SESSIONS_KEPT:
                 self.kept.pop(next(iter(self.kept)))
             self.kept[key] = (now + (SESSION_FOR if self.keep is None else self.keep), good)
+
+
+class RemoteUnlocks:
+    """Second sign-ins from outside, in memory only (a restart asks again): a sign-in's token
+    hash -> (account id, until). One opens the remote server tools for that sign-in alone, for
+    REMOTE_FOR seconds; another sign-in of the same account has to sign in again itself."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.open = {}
+
+    def unlock(self, key, uid):
+        until = time.monotonic() + REMOTE_FOR
+        with self.lock:
+            now = time.monotonic()
+            self.open = {k: v for k, v in self.open.items() if v[1] > now}
+            while len(self.open) >= SESSIONS_KEPT:
+                self.open.pop(next(iter(self.open)))
+            self.open[key] = (uid, until)
+        return int(REMOTE_FOR)
+
+    def left(self, key, uid):
+        """Seconds this sign-in has left, for this account; 0 when it isn't open."""
+        with self.lock:
+            hit = self.open.get(key)
+        if not hit or hit[0] != uid:
+            return 0
+        return max(0, int(hit[1] - time.monotonic()))
+
+    def close(self, key):
+        with self.lock:
+            self.open.pop(key, None)
 
 
 class CastLinks:
@@ -1107,6 +1176,7 @@ ANILIST_PATHS = (('GET', '/auth/anilist'), ('POST', '/auth/anilist/link'), ('POS
                  ('GET', '/auth/anilist/following'))
 followed = Following()
 cast_links = CastLinks()
+remote = RemoteUnlocks()
 limiter = Limiter(FAILS_FILE)
 
 
@@ -1228,6 +1298,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.session()
             if what == ('GET', '/auth/admin-tools'):
                 return self.admin_tools()
+            if what == ('GET', '/auth/admin-gate'):
+                return self.admin_tools(home_needs_code=False)
+            if what == ('POST', '/auth/remote/unlock'):
+                return self.remote_unlock()
             if what in (('POST', '/auth/setup/start'), ('POST', '/auth/setup/finish')):
                 return self.redeem(path.endswith('finish'))
             if what == ('GET', '/cast/check'):
@@ -1237,11 +1311,12 @@ class Handler(BaseHTTPRequestHandler):
             if what == ('POST', '/auth/cast/revoke'):
                 return self.cast_revoke()
             # Admin pages that name an account: /auth/<what>/<account id>.
-            named = re.fullmatch(r'/auth/(2fa/reset|2fa/exempt|setup/new|setup/cancel)/([0-9A-Fa-f-]{32,36})', path)
+            named = re.fullmatch(r'/auth/(2fa/reset|2fa/exempt|setup/new|setup/cancel|super)/([0-9A-Fa-f-]{32,36})', path)
             reset = named and named.group(1) == '2fa/reset'
             if what not in (('GET', '/auth/2fa'), ('POST', '/auth/2fa/setup'),
                             ('POST', '/auth/2fa/enable'), ('POST', '/auth/2fa/disable'),
-                            ('GET', '/auth/2fa/users'), ('POST', '/auth/cast/new')) + ANILIST_PATHS \
+                            ('GET', '/auth/2fa/users'), ('POST', '/auth/cast/new'),
+                            ('GET', '/auth/remote'), ('POST', '/auth/remote/lock')) + ANILIST_PATHS \
                     and not (named and self.command == 'POST'):
                 return self.fail(404, 'not_found')
             length = self.headers.get('Content-Length') or '0'
@@ -1263,10 +1338,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.anilist(uid, path)
             if what == ('POST', '/auth/cast/new'):
                 return self.cast_new(uid)
+            if what == ('GET', '/auth/remote'):
+                return self.remote_state(uid, admin)
+            if what == ('POST', '/auth/remote/lock'):
+                remote.close(self.token_key())
+                return self.answer(204, note='remote tools closed for ' + uid)
             if not admin:
                 return self.fail(403, 'forbidden')
             if not named:
-                return self.answer(200, {'users': store.enabled_ids(), 'exempt': access.exempt_ids(),
+                return self.answer(200, {'users': store.enabled_ids(), 'exempt': access.exempt_ids(), 'super': access.super_ids(),
                                          'setupLinks': access.setup_links(), 'setupAvailable': bool(jf_key())})
             target = clean_id(named.group(2))
             if not target:
@@ -1279,6 +1359,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(204, note='reset by ' + uid)
             if named.group(1) == '2fa/exempt':
                 return self.exempt(uid, target)
+            if named.group(1) == 'super':
+                return self.set_super(uid, target)
             if named.group(1) == 'setup/cancel':
                 access.cancel_link(target)
                 return self.answer(204, note='setup link cancelled by ' + uid)
@@ -1490,11 +1572,15 @@ class Handler(BaseHTTPRequestHandler):
         # No client parts to send along: Jellyfin then keeps the token's own device as it is.
         return token, 'MediaBrowser Token="%s"' % token
 
-    def admin_tools(self):
-        """GET /auth/admin-tools, for nginx in front of the server tools (packages, and later
-        files and NAS): 204 only for a Jellyfin admin with two-factor on, with X-Wapa-User-Id and
-        X-Wapa-User (the name, in plain letters) for the tools' log. 401 without a good sign-in,
-        403 for anyone else; the page asks /auth/2fa to say why. Kept a few seconds per token."""
+    def admin_tools(self, home_needs_code=True):
+        """GET /auth/admin-tools and /auth/admin-gate, for nginx in front of the server tools.
+        At home, admin-tools: 204 for a Jellyfin admin with two-factor on; admin-gate (the System
+        page and its reports): 204 for any Jellyfin admin. From outside (nginx sends only the
+        tools that work from there): both need a super admin with two-factor on whose sign-in
+        signed in again from outside in the last REMOTE_FOR seconds (POST /auth/remote/unlock).
+        A 204 carries X-Wapa-User-Id and X-Wapa-User (the name, in plain letters) for the tools'
+        log. 401 without a good sign-in, 403 for anyone else; the page asks /auth/2fa and
+        /auth/remote to say why. Who the token is, is kept a few seconds per token."""
         token, auth = self.nginx_auth()
         if not token:
             return self.fail(401, 'unauthorized', quiet=True)
@@ -1515,19 +1601,127 @@ class Handler(BaseHTTPRequestHandler):
                 if not uid:
                     return self.fail(502, 'server')
                 admin = (user.get('Policy') or {}).get('IsAdministrator') is True
-                if not admin:
-                    who = 'not_admin'
-                elif not store.enabled(uid):
-                    who = 'twofactor_off'
-                else:
-                    who = (uid, re.sub(r'[^A-Za-z0-9 ._@-]', '_', name)[:64].strip() or uid)
+                who = (uid, re.sub(r'[^A-Za-z0-9 ._@-]', '_', name)[:64].strip() or uid) if admin else 'not_admin'
             tool_sessions.put(key, who)
         if who == 'unauthorized':
             return self.fail(401, 'unauthorized', quiet=not fresh)
         if isinstance(who, str):
             return self.fail(403, who, quiet=not fresh)
-        return self.answer(204, quiet=not fresh, note='admin tools for ' + who[0],
-                           headers=(('X-Wapa-User-Id', who[0]), ('X-Wapa-User', who[1])))
+        uid = who[0]
+        home = at_home(self.addr())
+        if home and not home_needs_code:
+            why = ''
+        elif not store.enabled(uid):
+            why = 'twofactor_off'
+        elif home:
+            why = ''
+        elif not access.is_super(uid):
+            why = 'not_super'
+        elif not remote.left(key, uid):
+            why = 'remote_locked'
+        else:
+            why = ''
+        if why:
+            return self.fail(403, why, quiet=not fresh)
+        return self.answer(204, quiet=not fresh, note=('admin tools for ' if home else 'remote admin tools for ') + uid,
+                           headers=(('X-Wapa-User-Id', uid), ('X-Wapa-User', who[1])))
+
+    # ---------- super admins, and the server tools from outside ----------
+
+    def token_key(self):
+        """The hash remote unlocks are kept under: the request's own sign-in token, or ''."""
+        _, token = self.auth_header()
+        return hashlib.sha256(token.encode()).hexdigest() if token else ''
+
+    def remote_state(self, uid, admin):
+        """GET /auth/remote: {"home", "admin", "super", "twofactor", "left" (seconds the remote
+        tools stay open for this sign-in), "anySuper" (whether there is a super admin yet)}."""
+        sup = admin and access.is_super(uid)
+        self.answer(200, {'home': at_home(self.addr()), 'admin': admin, 'super': sup,
+                          'twofactor': store.enabled(uid), 'anySuper': bool(access.super_ids()),
+                          'left': remote.left(self.token_key(), uid) if sup else 0}, quiet=True)
+
+    def remote_unlock(self):
+        """POST /auth/remote/unlock {"Pw", "Code"}: a super admin signs in again, password and
+        code, which opens the server tools that work from outside for this sign-in, for
+        REMOTE_FOR seconds: {"left"}. 403 not_super | twofactor_off | bad_code, 401 bad_login,
+        429 slow_down. Wrong passwords count like signing in; wrong codes like any code."""
+        if self.https_refused():
+            return
+        data = self.body()
+        if data is None:
+            return
+        password, code = data.get('Pw'), data.get('Code')
+        if not isinstance(password, str) or not isinstance(code, str) or len(code) > 64 or len(password) > MAX_PASSWORD:
+            return self.fail(400, 'bad_request')
+        me = self.me()
+        if not me:
+            return
+        uid, name, admin = me
+        if not admin or not access.is_super(uid):
+            return self.fail(403, 'not_super')
+        if not store.enabled(uid):
+            return self.fail(403, 'twofactor_off')
+        client, _ = self.auth_header()
+        addr = 'addr:' + addr_key(self.addr())
+        pair = name_key(name, addr)
+        wait, stamp = limiter.start({pair: TRIES, addr: ADDR_TRIES})
+        if wait:
+            return self.fail(429, 'slow_down', retryAfter=wait)
+        status, raw = jellyfin('POST', '/Users/AuthenticateByName', client, {'Username': name, 'Pw': password})
+        if status in (401, 403):
+            return self.fail(401, 'bad_login')
+        try:
+            result = json.loads(raw) if status == 200 else None
+            check_token = result['AccessToken']
+            same = clean_id(result['User']['Id']) == uid
+        except (ValueError, TypeError, KeyError):
+            result = None
+        if not result:
+            limiter.forgive([pair, addr], stamp)
+            return self.fail(502, 'server')
+        sign_out(client, check_token)    # only the password was being checked
+        if not same:
+            limiter.forgive([pair, addr], stamp)
+            return self.fail(401, 'bad_login')
+        limiter.clear(pair)
+        limiter.forgive([addr], stamp)
+        error = self.checked(uid, lambda: store.check(uid, code))
+        if error:
+            return self.refuse(error)
+        left = remote.unlock(self.token_key(), uid)
+        self.answer(200, {'left': left}, 'remote tools opened for ' + uid)
+
+    def set_super(self, uid, target):
+        """POST /auth/super/<account id> {"On": bool}: makes an admin a super admin, or not.
+        Only at home, and only by a super admin; while there is none, any admin at home may make
+        the first. {"super": bool}; 403 home_only | not_super, 409 not_admin."""
+        data = self.body()
+        if data is None:
+            return
+        on = data.get('On')
+        if not isinstance(on, bool):
+            return self.fail(400, 'bad_request')
+        if not at_home(self.addr()):
+            return self.fail(403, 'home_only')
+        if access.super_ids() and not access.is_super(uid):
+            return self.fail(403, 'not_super')
+        if on:
+            client, token = self.auth_header()
+            status, raw = jellyfin('GET', '/Users/%s' % target, '%s, Token="%s"' % (client, token))
+            if status in (400, 404):
+                return self.fail(404, 'not_found')
+            try:
+                user = json.loads(raw) if status == 200 else None
+                found = clean_id(user['Id'])
+            except (ValueError, TypeError, KeyError):
+                return self.fail(502, 'server')
+            if found != target:
+                return self.fail(502, 'server')
+            if not is_admin(user):
+                return self.fail(409, 'not_admin')
+        access.set_super(target, on)
+        self.answer(200, {'super': on}, ('made super admin' if on else 'super admin removed') + ' by ' + uid)
 
     def session_good(self, auth):
         """Whether the sign-in in `auth` may use what's behind /auth/session; None when Jellyfin

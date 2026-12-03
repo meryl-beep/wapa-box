@@ -378,13 +378,13 @@ test('install.sh installs repair.sh with its service, and takes both away on uni
   assert.match(s, /wapa-box-repair\.service \/usr\/lib\/wapa-box\/repair\n/, 'removed with the System page');
 });
 
-test('nginx: one location for the repair, at home, for admins, a small body', () => {
+test('nginx: one location for the repair, for admins (from outside, super admins signed in again), a small body', () => {
   const s = read('nginx.conf');
   const i = s.indexOf('location = /status/system/repair {');
   assert.ok(i > 0);
   const block = s.slice(i, s.indexOf('\n    }\n', i));
-  assert.match(block, /if \(\$wapa_home = 0\) \{\n\s+return 404;/);
-  assert.match(block, /auth_request \/_admin;/);
+  assert.doesNotMatch(block, /return 404;/);
+  assert.match(block, /auth_request \/_admin_gate;/);
   assert.match(block, /client_max_body_size 1k;/);
   assert.match(block, /limit_except GET POST \{ deny all; \}/);
   assert.match(block, /proxy_pass http:\/\/unix:\/run\/wapa-box-trigger\.sock:\/repair;/);

@@ -1314,6 +1314,9 @@ video[data-cue-bg="none"]::cue {
   color: var(--md-on-surface-variant);
 }
 .notice::before { content: "~ "; color: var(--md-primary-text); }
+/* Away from home, while a super admin's server tools are open (system.js remoteBarShow). */
+.notice.remote-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; color: var(--md-primary-text); }
+.notice.remote-bar::before { content: none; }
 
 /* Strongest hit, shown larger above the other results. */
 .top-match {

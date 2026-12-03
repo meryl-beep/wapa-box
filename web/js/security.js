@@ -127,8 +127,45 @@ function adminWarning(status) {
     : '';
 }
 
+// Why the System page or packages can't be used away from home, from /auth/remote's answer, or
+// null when they can (at home, open now, or not an admin: the pages' own checks say that).
+// unlock: offer the second sign-in.
+function remoteGate(state) {
+  if (!state || state.home || !state.admin) return null;
+  if (!state.super) {
+    return { icon: 'wrench', title: 'This works from home only',
+      text: 'Super admins can use the System page and packages from outside, after signing in again. A super admin at home can make you one on the Accounts page.' };
+  }
+  if (!state.twofactor) {
+    return { icon: 'idcard', title: 'Turn on two-factor first', link: true,
+      text: 'Using the server tools from outside needs two-factor on your account. Turn it on in Settings, under Sign-in security.' };
+  }
+  if (state.left > 0) return null;
+  return { icon: 'idcard', title: 'Sign in again to use this from outside', unlock: true,
+    text: "You're away from home, so the System page and packages need your password and a two-factor code again. They stay open for 20 minutes, on this device only." };
+}
+
+// "Open from outside for 14 more minutes", from the seconds left.
+function remoteLeftText(left) {
+  const m = Math.max(1, Math.ceil(left / 60));
+  return `Open from outside for ${m} more minute${m === 1 ? '' : 's'}`;
+}
+
+// What to say when the second sign-in didn't work.
+function remoteUnlockMessage(r) {
+  switch (r?.data?.error) {
+    case 'bad_login': return "That password isn't right.";
+    case 'bad_code': return "That code isn't right. Use the newest one from your app.";
+    case 'slow_down': return waitText(r.data.retryAfter);
+    case 'not_super': return 'Only super admins can use the server tools from outside.';
+    case 'twofactor_off': return 'Turn on two-factor first, in Settings.';
+    case 'https_required': return 'This needs the secure (https) address.';
+    default: return r?.status === 0 ? 'Could not reach the server.' : "That didn't work. Try again in a moment.";
+  }
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { qrMatrix, qrSvg, quickCode, linkCode, linkUrl, setupUrl, setupToken, spacedCode, spacedKey, waitText, signInMessage, setupMessage, exemptSummary, exemptNames, exemptLine, adminWarning, QR_QUIET };
+  module.exports = { qrMatrix, qrSvg, quickCode, linkCode, linkUrl, setupUrl, setupToken, spacedCode, spacedKey, waitText, signInMessage, setupMessage, exemptSummary, exemptNames, exemptLine, adminWarning, remoteGate, remoteLeftText, remoteUnlockMessage, QR_QUIET };
 }
 
 // ---------- Requests ----------
@@ -429,8 +466,22 @@ async function signInUsers() {
     links: r.data.setupLinks && typeof r.data.setupLinks === 'object' ? r.data.setupLinks : {},
     setupAvailable: r.data.setupAvailable === true,
     exemptKnown: Array.isArray(r.data.exempt),
+    super: new Set(Array.isArray(r.data.super) ? r.data.super : []),
+    superKnown: Array.isArray(r.data.super),
   };
 }
+
+// Super admins: admins who may use the System page and packages from outside, after signing in
+// again there (password and code), for 20 minutes at a time. Made at home, by a super admin.
+const superAccount = (userId, on) => authRequest(`/auth/super/${authId(userId)}`, 'POST', { On: on });
+// { home, admin, super, twofactor, anySuper, left } for this sign-in, or null (an older install).
+async function remoteState() {
+  const r = await authRequest('/auth/remote');
+  return r.status === 200 && r.data && typeof r.data.home === 'boolean' ? r.data : null;
+}
+// The second sign-in from outside: { status, data: { left } | { error, retryAfter } }.
+const remoteUnlockRequest = (pw, code) => authRequest('/auth/remote/unlock', 'POST', { Pw: pw, Code: code });
+const remoteLock = () => authRequest('/auth/remote/lock', 'POST');
 
 const authId = userId => String(userId).replace(/-/g, '').toLowerCase();
 

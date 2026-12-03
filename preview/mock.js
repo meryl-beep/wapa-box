@@ -1098,6 +1098,8 @@ ${Array.from({ length: 360 }, (_, n) => {
     wait: 0,               // seconds every sign-in is told to wait; set it to play slow_down
     revoked: 0,            // sign-ins undone because the code was missing or wrong
     exempt: {},            // account id -> true: may sign in from outside without two-factor
+    super: {},             // account id -> true: a super admin (server tools from outside)
+    remoteLeft: 0,         // seconds the signed-in account's server tools stay open from outside
     links: {},             // account id -> { token, expires }: one-time setup links still out
     keyMissing: false,     // true plays a server without the Jellyfin API key setup links need
     // The signed-in account's AniList link (the preview has one account's worth).
@@ -1199,9 +1201,24 @@ ${Array.from({ length: 360 }, (_, n) => {
     if (path === 'GET 2fa/users') {
       if (!who.admin) return authFail(403, 'forbidden');
       const setupLinks = Object.fromEntries(Object.entries(auth.links).map(([id, l]) => [id, l.expires]));
-      return sysJson({ users: Object.keys(auth.twofa), exempt: Object.keys(auth.exempt), setupLinks, setupAvailable: !auth.keyMissing });
+      return sysJson({ users: Object.keys(auth.twofa), exempt: Object.keys(auth.exempt), super: Object.keys(auth.super), setupLinks, setupAvailable: !auth.keyMissing });
     }
-    const named = /^POST (2fa\/exempt|setup\/new|setup\/cancel)\/([0-9a-f]{32}|u)$/.exec(path);
+    // Super admins, and the server tools from outside (castMock.home: false plays being away).
+    if (path === 'GET remote') {
+      return sysJson({ home: castMock.home, admin: who.admin, super: who.admin && !!auth.super.u, twofactor: !!auth.twofa.u,
+        anySuper: Object.keys(auth.super).length > 0, left: who.admin && auth.super.u ? auth.remoteLeft : 0 });
+    }
+    if (path === 'POST remote/unlock') {
+      if (slow()) return slow();
+      if (!who.admin || !auth.super.u) return authFail(403, 'not_super');
+      if (!auth.twofa.u) return authFail(403, 'twofactor_off');
+      if (sent.Pw === 'wrong') { auth.fails++; return authFail(401, 'bad_login'); }
+      if (!authCheck('u', sent.Code)) { auth.fails++; return authFail(403, 'bad_code'); }
+      auth.remoteLeft = 1200;
+      return sysJson({ left: 1200 });
+    }
+    if (path === 'POST remote/lock') { auth.remoteLeft = 0; return new Response(null, { status: 204 }); }
+    const named = /^POST (2fa\/exempt|setup\/new|setup\/cancel|super)\/([0-9a-f]{32}|u)$/.exec(path);
     if (named) {
       if (!who.admin) return authFail(403, 'forbidden');
       const [, what, id] = named;
@@ -1212,6 +1229,15 @@ ${Array.from({ length: 360 }, (_, n) => {
         if (sent.Exempt && account.Policy.IsAdministrator) return authFail(409, 'admin_account');
         if (sent.Exempt) auth.exempt[id] = true; else delete auth.exempt[id];
         return sysJson({ exempt: sent.Exempt });
+      }
+      if (what === 'super') {
+        if (typeof sent.On !== 'boolean') return authFail(400, 'bad_request');
+        if (!castMock.home) return authFail(403, 'home_only');
+        if (Object.keys(auth.super).length && !auth.super.u) return authFail(403, 'not_super');
+        if (sent.On && !account && id !== 'u') return authFail(404, 'not_found');
+        if (sent.On && account && !account.Policy.IsAdministrator) return authFail(409, 'not_admin');
+        if (sent.On) auth.super[id] = true; else delete auth.super[id];
+        return sysJson({ super: sent.On });
       }
       if (what === 'setup/cancel') { delete auth.links[id]; return new Response(null, { status: 204 }); }
       if (auth.keyMissing) return authFail(503, 'setup_unavailable');

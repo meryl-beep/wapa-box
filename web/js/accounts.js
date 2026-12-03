@@ -79,6 +79,8 @@ async function accountsPage(view) {
     </label>`;
 
   function render() {
+    // While there's no super admin yet, any admin here may make the first; after that, only one.
+    const superLocked = !!signin?.super.size && !signin.super.has(hexId(session.userId));
     $('#acc-list').innerHTML = users.map(u => {
       const id = hexId(u.Id);
       const p = u.Policy || {};
@@ -89,6 +91,7 @@ async function accountsPage(view) {
       const exempt = !p.IsAdministrator && signin?.exempt.has(id);
       const tags = [
         p.IsAdministrator ? '<span class="status-tag inline">Admin</span>' : '',
+        p.IsAdministrator && signin?.super.has(id) ? '<span class="status-tag inline">Super admin</span>' : '',
         p.IsDisabled ? '<span class="status-tag inline tone-bad">Switched off</span>' : '',
         signin?.twofa.has(id) ? '<span class="status-tag inline tone-wait">Two-factor</span>' : '',
         exempt ? '<span class="status-tag inline tone-bad">No two-factor</span>' : '',
@@ -116,6 +119,10 @@ async function accountsPage(view) {
           <div class="acc-perm">
             <span class="label-medium muted">Jellyseerr</span>
             ${seerrLevelCell(u, perms)}
+          </div>` : ''}
+          ${signin?.superKnown && p.IsAdministrator ? `
+          <div class="acc-perm acc-super">
+            <label class="season"><input type="checkbox" data-super="${esc(id)}" ${signin.super.has(id) ? 'checked' : ''} ${superLocked ? 'disabled' : ''}><span>Super admin</span><span class="support">${superLocked ? 'Only a super admin can change this.' : 'May use the System page and packages from outside, after signing in again with a two-factor code.'}</span></label>
           </div>` : ''}
           ${signin?.exemptKnown && !p.IsAdministrator ? `
           <div class="acc-perm acc-exempt">
@@ -196,6 +203,42 @@ async function accountsPage(view) {
       ev.preventDefault();
       accDialog.close();
       setExempt(u, true);
+    };
+  });
+
+  // Super admins: asks first, since it opens server tools from outside.
+  const setSuper = async (u, on) => {
+    const r = await superAccount(u.Id, on);
+    if (r.status === 200) snackbar(on ? `${u.Name} is a super admin` : `${u.Name} is no longer a super admin`);
+    else if (r.data?.error === 'not_admin') snackbar('Only admin accounts can be super admins.');
+    else if (r.data?.error === 'not_super') snackbar('Only a super admin can change this.');
+    else if (r.data?.error === 'home_only') snackbar('This can only be changed from home.');
+    else snackbar("That didn't save.");
+    await load().catch(() => {});
+  };
+  view.addEventListener('change', e => {
+    const box = e.target.closest('[data-super]');
+    if (!box) return;
+    const u = users.find(x => hexId(x.Id) === box.dataset.super);
+    if (!u) return;
+    if (!box.checked) { setSuper(u, false); return; }
+    box.checked = false;    // until it's confirmed
+    const form = accDialogShow(`
+      <form method="dialog" class="request-panel">
+        <div class="login-head" aria-hidden="true"><span>Personnel</span><span>Super admin</span></div>
+        <h2 class="headline-small">Make ${esc(u.Name)} a super admin?</h2>
+        <p class="body-medium">Away from home, they can then use the System page (updates, Repair, restarts) and install or remove packages, after signing in again with their password and a two-factor code. It stays open for 20 minutes each time. Everything else in the server tools stays home-only.</p>
+        <p class="body-medium muted">They need two-factor on. Only super admins can make or remove super admins, and only from home.</p>
+        <div class="actions">
+          <button class="btn btn-filled state" type="submit" value="allow">Make super admin</button>
+          <button class="btn btn-tonal state" value="close">Cancel</button>
+        </div>
+      </form>`);
+    form.onsubmit = ev => {
+      if (ev.submitter?.value !== 'allow') return;
+      ev.preventDefault();
+      accDialog.close();
+      setSuper(u, true);
     };
   });
 

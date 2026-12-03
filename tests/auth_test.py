@@ -1068,7 +1068,7 @@ class TwoStep(Case):
 
     def test_users_is_for_admins(self):
         boss = self.token('boss')
-        nobody = {'users': [], 'exempt': [], 'setupLinks': {}, 'setupAvailable': True}
+        nobody = {'users': [], 'exempt': [], 'super': [], 'setupLinks': {}, 'setupAvailable': True}
         self.assertEqual(self.call('GET', '/auth/2fa/users', token=boss)[1], nobody)
         self.turn_on('ana')
         self.turn_on('cat maria')
@@ -2242,6 +2242,116 @@ class AdminTools(Case):
         self.assertEqual(self.tools(boss)[0], 502)
         self.fake.me_down = False
         self.assertEqual(self.tools(boss)[0], 204)
+
+
+class RemoteTools(Case):
+    """Super admins, and the server tools from outside: /auth/super, /auth/remote, and what
+    /auth/admin-tools and /auth/admin-gate answer from outside."""
+    env = {'WAPA_AUTH_SESSION_FOR': '1'}
+
+    def gate(self, token, path='/auth/admin-tools', ip=OUTSIDE):
+        return self.call('GET', path, token=token, ip=ip)[:2]
+
+    def make_super(self, uid, on=True, token=None, ip='10.0.0.1'):
+        return self.call('POST', '/auth/super/' + uid, {'On': on}, token=token or self.token('boss'), ip=ip)[:2]
+
+    def unlock(self, token, pw='boss-password', code='', ip=OUTSIDE):
+        return self.call('POST', '/auth/remote/unlock', {'Pw': pw, 'Code': code}, token=token, ip=ip)[:2]
+
+    def test_a_super_admin_signs_in_again_from_outside_and_it_opens_for_that_sign_in(self):
+        secret, _, boss = self.turn_on('boss')
+        # At home, as before: an admin with two-factor; the System page wants any admin.
+        self.assertEqual(self.gate(boss, ip='10.0.0.1')[0], 204)
+        self.assertEqual(self.gate(self.token('boss'), '/auth/admin-gate', ip='10.0.0.1')[0], 204)
+        # From outside: not a super admin yet.
+        self.assertEqual(self.gate(boss), (403, {'error': 'not_super'}))
+        self.assertEqual(self.unlock(boss, code=self.code(secret, 1)), (403, {'error': 'not_super'}))
+        self.assertEqual(self.make_super(ADMIN), (200, {'super': True}))
+        self.assertEqual(self.gate(boss), (403, {'error': 'remote_locked'}))
+        self.assertEqual(self.gate(boss, '/auth/admin-gate'), (403, {'error': 'remote_locked'}))
+        status, state, _ = self.call('GET', '/auth/remote', token=boss, ip=OUTSIDE)
+        self.assertEqual((status, state), (200, {'home': False, 'admin': True, 'super': True, 'twofactor': True, 'anySuper': True, 'left': 0}))
+        # A wrong password or code opens nothing; the password check leaves no sign-in behind.
+        issued = len(self.fake.issued)
+        self.assertEqual(self.unlock(boss, pw='nope', code=self.code(secret, 1)), (401, {'error': 'bad_login'}))
+        self.assertEqual(self.unlock(boss, code='000000')[0], 403)
+        for checked in self.fake.issued[issued:]:
+            self.assertIn(checked, self.fake.signed_out)
+        self.assertEqual(self.gate(boss), (403, {'error': 'remote_locked'}))
+        status, body = self.unlock(boss, code=self.code(secret, 1))
+        self.assertEqual((status, body), (200, {'left': 1200}))
+        self.assertEqual(self.gate(boss)[0], 204)
+        self.assertEqual(self.gate(boss, '/auth/admin-gate')[0], 204)
+        self.assertIn('X-Wapa-User-Id: ' + ADMIN, self.last_head)
+        self.assertGreater(self.call('GET', '/auth/remote', token=boss, ip=OUTSIDE)[1]['left'], 1190)
+        # Only that sign-in: another of the same account still has to sign in again.
+        other = 'direct-boss-2'
+        self.fake.tokens[other] = self.fake.users['boss']
+        self.private.append(other)
+        self.assertEqual(self.gate(other), (403, {'error': 'remote_locked'}))
+        # Closed again on request.
+        self.assertEqual(self.call('POST', '/auth/remote/lock', token=boss, ip=OUTSIDE)[0], 204)
+        self.assertEqual(self.gate(boss), (403, {'error': 'remote_locked'}))
+        self.expect_in_log.append('remote tools opened for ' + ADMIN)
+
+    def test_it_closes_when_the_time_is_up(self):
+        self.stop()
+        self.start(WAPA_AUTH_REMOTE_FOR='3')
+        secret, _, boss = self.turn_on('boss')
+        self.make_super(ADMIN)
+        self.assertEqual(self.unlock(boss, code=self.code(secret, 1))[0], 200)
+        self.assertEqual(self.gate(boss)[0], 204)
+        time.sleep(3.2)
+        self.assertEqual(self.gate(boss), (403, {'error': 'remote_locked'}))
+
+    def test_two_factor_off_or_no_longer_super_closes_it(self):
+        secret, _, boss = self.turn_on('boss')
+        self.make_super(ADMIN)
+        self.unlock(boss, code=self.code(secret, 1))
+        self.assertEqual(self.gate(boss)[0], 204)
+        self.assertEqual(self.make_super(ADMIN, False), (200, {'super': False}))
+        self.assertEqual(self.gate(boss), (403, {'error': 'not_super'}))
+        self.make_super(ADMIN)
+        self.assertEqual(self.gate(boss)[0], 204)
+        self.fake.users['boss']['admin'] = False
+        time.sleep(1.1)
+        self.assertEqual(self.gate(boss), (403, {'error': 'not_admin'}))
+
+    def test_who_may_make_super_admins(self):
+        self.fake.users['susan']['admin'] = True
+        susan = self.token('susan')
+        # From outside, never.
+        self.assertEqual(self.make_super(ADMIN, ip=OUTSIDE), (403, {'error': 'home_only'}))
+        # Not an admin: never; an account that isn't an admin can't be one.
+        self.assertEqual(self.make_super(ANA, token=self.token('ana')), (403, {'error': 'forbidden'}))
+        self.assertEqual(self.make_super(ANA), (409, {'error': 'not_admin'}))
+        # The first may be made by any admin at home; after that only by a super admin.
+        self.assertEqual(self.make_super(ADMIN, token=susan), (200, {'super': True}))
+        self.assertEqual(self.make_super(SUSAN, token=susan), (403, {'error': 'not_super'}))
+        self.assertEqual(self.make_super(SUSAN), (200, {'super': True}))
+        self.assertEqual(self.call('GET', '/auth/2fa/users', token=self.token('boss'))[1]['super'], sorted([ADMIN, SUSAN]))
+        # Kept across a restart.
+        self.stop()
+        self.start()
+        self.assertEqual(self.call('GET', '/auth/2fa/users', token=self.token('boss'))[1]['super'], sorted([ADMIN, SUSAN]))
+        self.expect_in_log.append('made super admin')
+
+    def test_a_restart_asks_again(self):
+        secret, _, boss = self.turn_on('boss')
+        self.make_super(ADMIN)
+        self.unlock(boss, code=self.code(secret, 1))
+        self.stop()
+        self.start()
+        self.assertEqual(self.gate(boss), (403, {'error': 'remote_locked'}))
+
+    def test_at_home_nothing_changes(self):
+        # Any admin for the System page; admin with two-factor for the tools; others refused.
+        self.assertEqual(self.gate(self.token('boss'), '/auth/admin-gate', ip='10.0.0.1')[0], 204)
+        self.assertEqual(self.gate(self.token('boss'), ip='10.0.0.1'), (403, {'error': 'twofactor_off'}))
+        self.assertEqual(self.gate(self.token('ben'), '/auth/admin-gate', ip='10.0.0.1'), (403, {'error': 'not_admin'}))
+        self.assertEqual(self.gate(None, '/auth/admin-gate', ip='10.0.0.1')[0], 401)
+        # And from outside without a super admin: no System page either.
+        self.assertEqual(self.gate(self.token('boss'), '/auth/admin-gate'), (403, {'error': 'twofactor_off'}))
 
 
 # Cast links (web/js/cast.js): items for them, and the HTTPS address a TV loads them from.

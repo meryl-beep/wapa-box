@@ -544,6 +544,7 @@ jf_sign_in() {
         jf_auth
         jf_admin=$user jf_pass=$pw   # kept in memory for Jellyseerr's setup
         ok "Signed in to Jellyfin as $user"
+        first_super "$r" "$user"
         return 0
       fi
       warn "$user isn't a Jellyfin administrator."
@@ -553,6 +554,24 @@ jf_sign_in() {
     user='' pw=''
   done
   die "Couldn't sign in to Jellyfin."
+}
+
+# While wapa-box has no super admin yet, the admin setup signs in with becomes the first: away
+# from home they may use the System page and packages after signing in again with a two-factor
+# code (auth/wapa-auth.py). Asked through nginx from this machine, which counts as home. $1: the
+# sign-in's answer, $2: the name. Quiet when the sign-in service isn't there or says no.
+first_super() {
+  local port users uid
+  systemctl cat wapa-box-auth.service >/dev/null 2>&1 || return 0
+  port=$(saved PORT 8080)
+  users=$(curl -fs --max-time 10 -H "@$TMP/auth" "http://127.0.0.1:$port/auth/2fa/users" 2>/dev/null) || return 0
+  jq -e '(.super | type) == "array" and (.super | length) == 0' <<<"$users" >/dev/null 2>&1 || return 0
+  uid=$(jq -r '.User.Id // empty' <<<"$1" | tr -d '-')
+  [[ $uid =~ ^[0-9a-fA-F]{32}$ ]] || return 0
+  if curl -fs --max-time 10 -X POST -H "@$TMP/auth" -H 'Content-Type: application/json' -d '{"On": true}' \
+       "http://127.0.0.1:$port/auth/super/$uid" >/dev/null 2>&1; then
+    ok "$2 is wapa-box's super admin: away from home, the System page and packages open after signing in again with a two-factor code"
+  fi
 }
 
 # Steps that use Jellyfin's API sign in first when they run on their own.
