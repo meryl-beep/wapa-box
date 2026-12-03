@@ -1,8 +1,9 @@
 # Builds wapa-box's USB installer image (iso/build.sh) in an Arch Linux container, when asked
 # (Actions → USB installer image → Run workflow, once this file is on the default branch), and on a
 # push that changes iso/ or installer/. The image is kept as the
-# run's artifact "wapa-box-iso" for 14 days: download it, unzip it, and write the .iso to a USB
-# stick (the wiki: Install from a USB stick). The Tests workflow and automatic updates don't
+# run's artifact "wapa-box-iso" for 14 days. On the public repository's main branch it's also
+# published as a release (Releases → the newest usb-... → the .iso), the newest three kept: write
+# the .iso to a USB stick (the wiki: Install from a USB stick). The Tests workflow and automatic updates don't
 # depend on it. Actions are pinned to a commit, with the version beside it.
 name: USB installer image
 
@@ -12,7 +13,7 @@ on:
     paths: ['iso/**', 'installer/**', '.github/workflows/iso.yml']
 
 permissions:
-  contents: read
+  contents: write   # the release, on the public repository only
 
 jobs:
   iso:
@@ -50,3 +51,27 @@ jobs:
           path: out/
           retention-days: 14
           compression-level: 0
+      # The public repository's main branch: a release anyone can download, no unzipping. Older
+      # releases of the image go, the newest three stay.
+      - name: Release
+        if: github.repository == 'meryl-beep/wapa-box' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pacman -S --noconfirm --needed github-cli
+          tag="usb-$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA:0:7}"
+          iso=$(ls out/wapa-box-*.iso)
+          {
+            echo "The wapa-box USB installer, built from ${GITHUB_SHA:0:7}."
+            echo
+            echo "Download the .iso and write it to a USB stick (8 GB or more) with balenaEtcher, or Rufus in DD image mode. Start the computer from it with Secure Boot off. **It erases the computer's whole disk.**"
+            echo
+            echo "The steps: https://github.com/$GH_REPO/wiki/Install-from-a-USB-stick"
+            echo
+            echo "Check the download: \`sha256sum -c SHA256SUMS\`"
+          } > notes.md
+          gh release create "$tag" "$iso" out/SHA256SUMS --target "$GITHUB_SHA" \
+            --title "USB installer $(date -u +%Y-%m-%d) (${GITHUB_SHA:0:7})" --notes-file notes.md --latest
+          gh release list --limit 100 --json tagName,createdAt -q '[.[] | select(.tagName | startswith("usb-"))] | sort_by(.createdAt) | reverse | .[3:][] | .tagName' |
+            while read -r old; do gh release delete "$old" --cleanup-tag --yes; done

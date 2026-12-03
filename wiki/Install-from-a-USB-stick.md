@@ -1,6 +1,6 @@
 For a computer that becomes a wapa-box and nothing else, like a Lenovo Legion Go by the TV. The USB installer puts Arch Linux and wapa-box on it in one go, full screen, by touch, a controller or a keyboard, with no terminal anywhere. **It erases the computer's whole disk, Windows included.** For a server that already runs Arch, use the [guided setup](Install-on-Arch-Linux#guided-setup) below instead.
 
-**1. Get the image.** On GitHub: **Actions** → **USB installer image** → the newest green run → **wapa-box-iso** at the bottom. Unzip it: inside are `wapa-box-<date>-x86_64.iso` and its checksum. (Building it yourself on Arch: `sudo iso/build.sh`.)
+**1. Get the image.** On GitHub: [**Releases**](https://github.com/meryl-beep/wapa-box/releases) → the newest **USB installer** → `wapa-box-<date>-x86_64.iso` (about 1.7 GB), with `SHA256SUMS` to check it. (Building it yourself on Arch: `sudo iso/build.sh`.)
 
 **2. Write it to a USB stick** (8 GB or more; everything on the stick is erased): with [balenaEtcher](https://etcher.balena.io/) (Flash from file → the .iso → the stick), or with [Rufus](https://rufus.ie/), picking **DD image mode** when it asks.
 
