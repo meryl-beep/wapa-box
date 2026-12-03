@@ -14,7 +14,17 @@ Cloudflare and a token, checked with Cloudflare before going on). Then installer
 installs Arch and wapa-box, and leaves the answers for first boot (installer/firstboot.sh), which
 sets everything up with that one password: the Linux account, Jellyfin's admin (Jellyseerr signs
 in with it), Shoko, and the Downloads page.
+
+Moving from another wapa-box: a settings backup (backup.sh's wapa-box-settings-*.tar.zst) on a USB
+stick can be restored. Then the name is one of the old box's Jellyfin admins and the password is
+that admin's old password, checked against the backup; first boot restores the backup before the
+setup steps.
 """
+
+import hashlib
+import hmac
+import shutil
+import sqlite3
 
 import json
 import os
@@ -60,6 +70,9 @@ EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$')
 CF_API = os.environ.get('WAPA_CF_API', 'https://api.cloudflare.com/client/v4').rstrip('/')
 VPN_CHECK = os.environ.get('WAPA_VPN_CHECK', str(REPO / 'vpn.py'))
 STEPS = 6
+BACKUP_NAME_RE = re.compile(r'^wapa-box-settings-[0-9]{8}-[0-9]{6}\.tar\.zst$')
+BACKUP_MAX = 2 * 1024**3
+BACKUP_COPIES = Path(os.environ.get('WAPA_BACKUP_COPIES', '/tmp/wapa-backups'))
 RESERVED = {'root', 'bin', 'daemon', 'mail', 'ftp', 'http', 'nobody', 'dbus', 'systemd-network', 'jellyfin',
             'wapa-tv', 'greeter', 'shoko', 'transmission', 'nginx'}
 
@@ -86,9 +99,24 @@ def check_answers(a, disks, zones):
         return None, 'Pick the disk to install on.'
     if a.get('confirm') != 'erase':
         return None, 'Confirm that everything on the disk is erased.'
+    restore = a.get('restore') or ''
+    backup = None
+    if restore:
+        backup = BACKUPS.get(restore) if isinstance(restore, str) else None
+        if not backup:
+            return None, 'That backup is gone. Look on the USB sticks again.'
     admin = a.get('admin', '')
-    if not isinstance(admin, str) or not NAME_RE.match(admin) or admin in RESERVED:
-        return None, 'Your name for signing in: lowercase letters and digits, starting with a letter (like "sam").'
+    if backup:
+        # One of the old box's Jellyfin admins; the Linux account gets the same name in lowercase.
+        if not isinstance(admin, str) or admin not in backup['admins']:
+            return None, "Pick which of the old box's accounts you sign in with."
+        user = admin.lower()
+        if not NAME_RE.match(user) or user in RESERVED:
+            return None, f'{admin} can\'t be a login on this server: pick another of the old box\'s accounts.'
+    else:
+        if not isinstance(admin, str) or not NAME_RE.match(admin) or admin in RESERVED:
+            return None, 'Your name for signing in: lowercase letters and digits, starting with a letter (like "sam").'
+        user = admin
     host = a.get('hostname', '')
     if not isinstance(host, str) or not HOST_RE.match(host):
         return None, "The server's name: letters, digits and dashes (like wapa-box)."
@@ -96,10 +124,18 @@ def check_answers(a, disks, zones):
     if not isinstance(tz, str) or not TZ_RE.match(tz) or tz not in zones:
         return None, 'Pick your time zone.'
     pw = a.get('password', '')
-    problem = password_problem(pw)
-    if problem:
-        return None, problem
     os_pw = a.get('osPassword') or ''
+    if backup:
+        # The old password, as it was: it has to be the one in the backup, strong or not.
+        if not isinstance(pw, str) or not pw or len(pw) > 128 or CTRL_RE.search(pw) or not jf_password_is(pw, backup['admins'][admin]):
+            return None, f"That isn't {admin}'s password on the old box."
+        if len(pw) < 8 and not os_pw:
+            return None, ('That password is too short for the server\'s own login (8 characters at least): '
+                          'tick "Use a second password" and choose one for it.')
+    else:
+        problem = password_problem(pw)
+        if problem:
+            return None, problem
     if os_pw:
         problem = password_problem(os_pw)
         if problem:
@@ -110,8 +146,9 @@ def check_answers(a, disks, zones):
     eula = a.get('mcEula') is True
     if 'minecraft' in picks and not eula:
         return None, "Minecraft needs Mojang's EULA accepted (minecraft.net/eula)."
-    c = {'mcEula': eula and 'minecraft' in picks, 'disk': disk, 'admin': admin, 'hostname': host, 'tz': tz, 'password': pw, 'osPassword': os_pw,
-         'picks': [p for p in CHOICES if p in picks]}
+    c = {'mcEula': eula and 'minecraft' in picks, 'disk': disk, 'admin': admin, 'user': user, 'hostname': host, 'tz': tz, 'password': pw, 'osPassword': os_pw,
+         'picks': [p for p in CHOICES if p in picks],
+         'restore': backup['path'] if backup else '', 'restoreName': backup['name'] if backup else ''}
     # The extras' accounts: each one may be left out.
     for user_key, pw_key, what, needs in (('anidbUser', 'anidbPassword', 'AniDB', 'shoko'), ('subsUser', 'subsPassword', 'OpenSubtitles.com', None)):
         user, apw = a.get(user_key) or '', a.get(pw_key) or ''
@@ -226,6 +263,7 @@ def answers_text(c):
         'DOMAIN': out.get('domain', ''), 'HTTPS_NAME': out.get('name', ''), 'LE_EMAIL': out.get('email', ''),
         'ADMIN_PW': c['password'], 'SHOKO_PW': c['password'] if 'shoko' in c['picks'] else '',
         'ANIDB_PW': c.get('anidbPassword', ''), 'OS_PW': c.get('subsPassword', ''), 'CF_TOKEN': out.get('token', ''),
+        'RESTORE': c.get('restoreName', ''),
     }
     # VPN_FILE is added at first boot (installer/firstboot.sh), where the file is.
     return ''.join(f'{k}={v}\n' for k, v in lines.items())
@@ -377,6 +415,17 @@ def sticks():
     return found
 
 
+def stick_files(top):
+    """The files on a mounted stick, three folders deep at most, hidden and Windows folders left out."""
+    top = Path(top)
+    for dirpath, dirs, files in os.walk(top):
+        if len(Path(dirpath).relative_to(top).parts) >= 3:
+            dirs[:] = []
+        dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ('System Volume Information', '$RECYCLE.BIN')]
+        for fn in files:
+            yield fn, Path(dirpath) / fn
+
+
 def scan_sticks(suffix, max_size, pick):
     """Files ending in suffix on the USB sticks, each read and given to pick(text), which answers
     what to keep from it or None. Each stick is mounted read-only for the look, then let go."""
@@ -384,19 +433,14 @@ def scan_sticks(suffix, max_size, pick):
 
     def look(top, dev, where):
         top = Path(top)
-        for dirpath, dirs, files in os.walk(top):
-            if len(Path(dirpath).relative_to(top).parts) >= 3:
-                dirs[:] = []
-            dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ('System Volume Information', '$RECYCLE.BIN')]
-            for fn in files:
-                f = Path(dirpath) / fn
-                try:
-                    if fn.lower().endswith(suffix) and f.is_file() and f.stat().st_size <= max_size and len(found) < 20:
-                        value = pick(f.read_text(errors='replace'))
-                        if value is not None:
-                            found.append({'name': fn, 'where': where, 'value': value, 'dev': dev, 'rel': str(f.relative_to(top))})
-                except OSError:
-                    continue
+        for fn, f in stick_files(top):
+            try:
+                if fn.lower().endswith(suffix) and f.is_file() and f.stat().st_size <= max_size and len(found) < 20:
+                    value = pick(f.read_text(errors='replace'))
+                    if value is not None:
+                        found.append({'name': fn, 'where': where, 'value': value, 'dev': dev, 'rel': str(f.relative_to(top))})
+            except OSError:
+                continue
 
     for dev, mounted, where in sticks():
         on_stick(dev, mounted, lambda top, dev=dev, where=where: look(top, dev, where))
@@ -409,6 +453,95 @@ def vpn_files():
         return [{'name': 'wapa-box-NL-FREE-1.conf', 'where': 'USB stick (SanDisk)', 'text': FAKE_CONF}]
     files = scan_sticks('.conf', 16384, lambda t: t if '[Interface]' in t and '[Peer]' in t else None)
     return [{'name': f['name'], 'where': f['where'], 'text': f['value']} for f in files]
+
+
+def jf_password_is(pw, stored):
+    """Whether pw is the password Jellyfin stored as $PBKDF2-SHA512$iterations=N$SALT$HASH (hex)."""
+    parts = stored.split('$') if isinstance(stored, str) else []
+    if len(parts) != 5 or parts[0]:
+        return False
+    algo = {'PBKDF2': 'sha1', 'PBKDF2-SHA1': 'sha1', 'PBKDF2-SHA256': 'sha256', 'PBKDF2-SHA512': 'sha512'}.get(parts[1])
+    m = re.match(r'^iterations=([0-9]{1,7})$', parts[2])
+    try:
+        salt, want = bytes.fromhex(parts[3]), bytes.fromhex(parts[4])
+    except ValueError:
+        return False
+    if not algo or not m or not want:
+        return False
+    return hmac.compare_digest(hashlib.pbkdf2_hmac(algo, pw.encode(), salt, int(m[1]), len(want)), want)
+
+
+def backup_admins(path):
+    """The Jellyfin admins in a backup: {name: stored password}, or {} when there are none to read."""
+    fd, db = tempfile.mkstemp(prefix='wapa-jf-', suffix='.db')
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            p = subprocess.run(['tar', '--zstd', '--wildcards', '-xOf', str(path), '*var/lib/jellyfin/data/jellyfin.db'],
+                               stdout=out, stderr=subprocess.DEVNULL, timeout=120)
+        if p.returncode:
+            return {}
+        con = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
+        try:
+            # Permission kind 0 is IsAdministrator.
+            rows = con.execute('SELECT u.Username, u.Password FROM Users u JOIN Permissions p ON p.UserId = u.Id '
+                               'WHERE p.Kind = 0 AND p.Value = 1 ORDER BY u.Username').fetchall()
+        finally:
+            con.close()
+        return {n: h for n, h in rows if isinstance(n, str) and isinstance(h, str) and h}
+    except (OSError, sqlite3.Error, subprocess.TimeoutExpired):
+        return {}
+    finally:
+        os.unlink(db)
+
+
+BACKUPS = {}   # id -> {'path', 'name', 'where', 'admins': {name: stored password}}
+
+
+def fake_hash(pw):
+    salt = b'wapa-box-fake-salt'
+    return '$PBKDF2-SHA512$iterations=1000$' + salt.hex().upper() + '$' + hashlib.pbkdf2_hmac('sha512', pw.encode(), salt, 1000).hex().upper()
+
+
+def backup_files():
+    """wapa-box settings backups on the USB sticks, found by their name. Each is copied to this live
+    system's memory (root's only), so the stick can come out, and read for its Jellyfin admins.
+    For the page: names and dates, never the passwords."""
+    BACKUPS.clear()
+    if FAKE:
+        BACKUPS['b0'] = {'path': '', 'name': 'wapa-box-settings-20261203-055753.tar.zst', 'where': 'USB stick (SanDisk)',
+                         'admins': {'alex': fake_hash('old box password'), 'sam': fake_hash('sams old password')}}
+    else:
+        shutil.rmtree(BACKUP_COPIES, ignore_errors=True)
+        BACKUP_COPIES.mkdir(mode=0o700, parents=True)
+
+        def look(top, where):
+            for fn, f in stick_files(top):
+                if not BACKUP_NAME_RE.match(fn) or len(BACKUPS) >= 10:
+                    continue
+                try:
+                    if f.is_symlink() or not f.is_file() or f.stat().st_size > BACKUP_MAX:
+                        continue
+                    bid = f'b{len(BACKUPS)}'
+                    (BACKUP_COPIES / bid).mkdir(mode=0o700)
+                    dest = BACKUP_COPIES / bid / fn
+                    shutil.copyfile(f, dest)
+                    dest.chmod(0o600)
+                except OSError:
+                    continue
+                admins = backup_admins(dest)
+                if admins:
+                    BACKUPS[bid] = {'path': str(dest), 'name': fn, 'where': where, 'admins': admins}
+                else:
+                    shutil.rmtree(dest.parent, ignore_errors=True)
+
+        for dev, mounted, where in sticks():
+            on_stick(dev, mounted, lambda top, where=where: look(top, where))
+    out = []
+    for bid, b in BACKUPS.items():
+        d = re.match(r'^wapa-box-settings-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})', b['name'])
+        out.append({'id': bid, 'name': b['name'], 'where': b['where'], 'date': f'{d[1]}-{d[2]}-{d[3]} {d[4]}:{d[5]}',
+                    'admins': list(b['admins'])})
+    return out
 
 
 TOKEN_IN_TEXT = re.compile(r'(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{30,100}(?![A-Za-z0-9_-])')
@@ -493,8 +626,8 @@ def install_thread(c):
             fd, vpn_path = tempfile.mkstemp(prefix='wapa-vpn-', suffix='.conf')
             with os.fdopen(fd, 'w') as f:
                 f.write(c['vpnConf'])
-        env = dict(os.environ, WAPA_DISK=c['disk'], USERNAME=c['admin'], WAPA_HOSTNAME=c['hostname'], TZ=c['tz'],
-                   WAPA_FIRSTBOOT=path, WAPA_FIRSTBOOT_VPN=vpn_path, WAPA_SRC=str(REPO))
+        env = dict(os.environ, WAPA_DISK=c['disk'], USERNAME=c.get('user') or c['admin'], WAPA_HOSTNAME=c['hostname'], TZ=c['tz'],
+                   WAPA_FIRSTBOOT=path, WAPA_FIRSTBOOT_VPN=vpn_path, WAPA_SRC=str(REPO), WAPA_RESTORE=c.get('restore', ''))
         try:
             with LOG.open('a') as log:
                 p = subprocess.Popen(['bash', ARCH_INSTALL], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -701,6 +834,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {'files': token_files()})
         if path == '/api/vpnfiles':
             return self.send(200, {'files': vpn_files()})
+        if path == '/api/backupfiles':
+            return self.send(200, {'files': backup_files()})
+        if path == '/api/backupcheck':
+            b, admin, pw = BACKUPS.get(str(data.get('id') or '')), data.get('admin'), data.get('password')
+            if not b:
+                return self.send(400, {'error': 'That backup is gone. Look on the USB sticks again.'})
+            if not isinstance(admin, str) or admin not in b['admins']:
+                return self.send(400, {'error': 'Pick which account is yours.'})
+            if not isinstance(pw, str) or not pw or len(pw) > 128 or not jf_password_is(pw, b['admins'][admin]):
+                return self.send(400, {'error': f"That isn't {admin}'s password on the old box."})
+            return self.send(200, {'ok': True})
         if path == '/api/cloudflare':
             problem = cloudflare_check(str(data.get('domain') or '').strip().lower(), str(data.get('token') or '').strip())
             if problem:

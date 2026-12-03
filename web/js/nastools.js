@@ -206,7 +206,7 @@ function nasMount(page, ctx) {
           Shoko, Samba, and two-factor sign-in's secrets. Media isn't in it. Nothing is stopped while it runs.
         </p>
         <p class="body-medium sys-note"><b>It holds secrets</b> (two-factor secrets, API keys). On the server only root can read it;
-          keep a downloaded copy just as private. Restoring is by hand: see README, "Restoring a settings backup".</p>
+          keep a downloaded copy just as private. Restoring is by hand: see the wapa-box wiki, "Restoring a settings backup".</p>
         <dl class="facts"><dt>Folder</dt><dd>${esc(backups.dir)}</dd><dt>Kept</dt><dd>the newest ${esc(backups.keep)}</dd></dl>
         <div class="toolbar">
           <div class="chips"><button class="chip state" type="button" id="bak-timer" aria-pressed="${!!backups.timer}">

@@ -6,6 +6,7 @@
 #   backup run                   one settings backup now, then only the newest BACKUP_KEEP stay
 #   backup list                  the backups, the folder, how many are kept, and the timer, as JSON
 #   backup delete <name>         deletes one backup
+#   backup restore <name>        puts its accounts and data back on this box (see Restore below)
 #   backup path <name>           the backup's full path, when the name is one of ours and it's there
 #   backup btrfs                 the filesystems of / and the media folder: btrfs or not, their
 #                                subvolumes, snapshots, and scrub status, as JSON
@@ -20,7 +21,7 @@
 # is stopped: each SQLite database is copied with sqlite3's .backup, which gives a consistent copy
 # while the program keeps running. Media, metadata and caches stay out.
 # The archive has secrets in it, so it is root's alone (0600, in a 0700 folder). Restoring is by
-# hand (README.md, "Restoring a settings backup").
+# hand (the wiki: Server tools, "Restoring a settings backup").
 #
 # Snapshots go in .wapa-snapshots at the top of the filesystem, read-only, named wapa-<time>;
 # only those can be deleted from here. snapper isn't needed. On anything but btrfs this says so.
@@ -128,7 +129,7 @@ run_backup() {
   (( ${#added[@]} )) || die "Nothing to back up was found."
   {
     echo "wapa-box settings backup, made $(date -Is) on $(hostname 2>/dev/null || echo this server)."
-    echo "Restore by hand: see README.md, \"Restoring a settings backup\". It holds secrets: keep it private."
+    echo "Restore by hand: see https://github.com/meryl-beep/wapa-box/wiki/Server-tools#restoring-a-settings-backup. It holds secrets: keep it private."
     echo
     echo "In it:"
     printf '  %s\n' "${added[@]}"
@@ -167,6 +168,123 @@ backup_path() {
 delete_backup() {
   [[ $1 =~ $NAME_RE && -f $DIR/$1 ]] || die "There's no backup by that name."
   rm -f -- "$DIR/$1" || die "Couldn't delete it."
+}
+
+# ---------- Restore ----------
+
+# Puts a backup's accounts and data back on this box (also a new one: the USB installer copies a
+# backup into the backup folder, and first boot restores it after install.sh). What comes back:
+# Jellyfin's databases and settings (accounts, watch history, libraries), Jellyseerr's, Sonarr's,
+# Radarr's, Prowlarr's and Shoko's, the sign-in service's data (two-factor) with its keys, and
+# wapa-box's own data (access levels, game saves, AniList and auto-download lists). What stays this
+# box's own: /etc/wapa-box.conf and /etc/wapa-box/ (its hardware, network, firewall and VPN), Samba,
+# and the state files that only describe the old machine. A program that isn't installed here is
+# skipped. Each restored file takes the owner and mode of what it replaces (or its folder's), the
+# programs are stopped for it and started again, and install.sh afterwards puts the rest in line.
+SYSTEMCTL=${WAPA_SYSTEMCTL:-systemctl}
+RESTORE_SERVICES=(jellyfin wapa-box-auth seerr jellyseerr sonarr radarr prowlarr shoko-server)
+# wapa-box's own state files that belong to the old machine (paths under /var/lib/wapa-box).
+RESTORE_SKIP='^(firstboot(/.*)?|gpu\.json|disks\.json|system-update\.json|updates\.json|autoupdate\.json|admin-job\.json|ddns\.json|reqwatch-state\.json|autoimport-state\.json|airing/week-[0-9]+\.json|airing/media\.json|.*\.lock)$'
+
+put_back() {   # put_back SRC DST: one file, owner and mode from DST if it's there, else from its folder
+  local src=$1 dst=$2 ref
+  ref=$dst; [[ -e $ref ]] || ref=$(dirname -- "$dst")
+  mkdir -p -- "$(dirname -- "$dst")"
+  cp -P --no-preserve=all -- "$src" "$dst.wapa-new" || return 1
+  chown --reference="$ref" -- "$dst.wapa-new" 2>/dev/null
+  if [[ -e $dst && ! -d $dst ]]; then chmod --reference="$dst" -- "$dst.wapa-new"; else chmod u+rw,go-w -- "$dst.wapa-new"; fi
+  mv -f -- "$dst.wapa-new" "$dst" || return 1
+  case $dst in *.db | *.db3 | *.sqlite | *.sqlite3) rm -f -- "$dst-wal" "$dst-shm" "$dst-journal" ;; esac
+}
+put_tree() {   # put_tree FROM TO [SKIP_RE]: every file under FROM to the same place under TO
+  local from=$1 to=$2 skip=${3:-} f rel n=0 d
+  [[ -d $from ]] || { printf 0; return 0; }
+  while IFS= read -r -d '' f; do
+    rel=${f#"$from"/}
+    [[ -n $skip && $rel =~ $skip ]] && continue
+    # Folders on the way take their owner from the top folder they're restored into.
+    d=$(dirname -- "$to/$rel")
+    if [[ ! -d $d ]]; then mkdir -p -- "$d"; chown --reference="$to" -- "$d" 2>/dev/null; fi
+    put_back "$f" "$to/$rel" && n=$((n + 1))
+  done < <(find "$from" -type f -print0)
+  printf '%d' "$n"
+}
+
+restore_backup() {
+  local name=$1 tmp x s n
+  local -a stopped=() restored=() skipped=()
+  [[ $name =~ $NAME_RE && -f $DIR/$name ]] || die "There's no backup by that name."
+  command -v zstd >/dev/null || die "zstd isn't installed (pacman -S zstd)."
+  tmp=$(mktemp -d -- "$DIR/.restoring-XXXXXX") || die "Couldn't make a folder to work in, in $DIR."
+  chmod 700 -- "$tmp"
+  # shellcheck disable=SC2064
+  trap "rm -rf -- '$tmp'" EXIT
+  # Only plain paths inside the archive: nothing absolute, no .., no links to elsewhere.
+  if tar --zstd -tvf "$DIR/$name" 2>/dev/null | awk '{print substr($1,1,1)}' | grep -q '[lh]'; then
+    die "This backup has links in it, which a wapa-box backup never has. Nothing was restored."
+  fi
+  if tar --zstd -tf "$DIR/$name" 2>/dev/null | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+    die "This backup has paths outside its own folder. Nothing was restored."
+  fi
+  tar --zstd -xf "$DIR/$name" -C "$tmp" --no-same-owner --no-same-permissions 2>/dev/null ||
+    die "The backup couldn't be unpacked (is it damaged, or the disk full?). Nothing was restored."
+  [[ -f $tmp/BACKUP-INFO.txt ]] || die "That isn't a wapa-box settings backup. Nothing was restored."
+
+  for s in "${RESTORE_SERVICES[@]}"; do
+    if "$SYSTEMCTL" is-active --quiet "$s" 2>/dev/null; then "$SYSTEMCTL" stop "$s" && stopped+=("$s"); fi
+  done
+
+  # Jellyfin: accounts, watch history, libraries, plugin settings.
+  if [[ -d $ROOTFS/var/lib/jellyfin ]]; then
+    n=0
+    for x in data config root plugins/configurations; do
+      n=$((n + $(put_tree "$tmp/var/lib/jellyfin/$x" "$ROOTFS/var/lib/jellyfin/$x")))
+    done
+    n=$((n + $(put_tree "$tmp/etc/jellyfin" "$ROOTFS/etc/jellyfin")))
+    (( n )) && restored+=("Jellyfin (accounts, watch history, libraries)")
+  elif [[ -d $tmp/var/lib/jellyfin ]]; then skipped+=("Jellyfin"); fi
+  # Jellyseerr, under whichever name is installed here (seerr, or the older jellyseerr).
+  for x in seerr jellyseerr; do
+    [[ -d $tmp/var/lib/$x ]] || continue
+    for s in seerr jellyseerr; do
+      if [[ -d $ROOTFS/var/lib/$s ]]; then
+        n=$(put_tree "$tmp/var/lib/$x" "$ROOTFS/var/lib/$s")
+        (( n )) && restored+=("Requests (Jellyseerr)")
+        continue 2
+      fi
+    done
+    skipped+=("Requests (Jellyseerr isn't installed here)")
+  done
+  for x in sonarr radarr prowlarr shoko; do
+    [[ -d $tmp/var/lib/$x ]] || continue
+    if [[ -d $ROOTFS/var/lib/$x ]]; then
+      n=$(put_tree "$tmp/var/lib/$x" "$ROOTFS/var/lib/$x")
+      (( n )) && restored+=("${x^}")
+    else
+      skipped+=("${x^} (not installed here)")
+    fi
+  done
+  # Sign-in: two-factor secrets and the keys that go with them and with Jellyfin's database.
+  if [[ -d $tmp/var/lib/wapa-box-auth ]]; then
+    install -d -m 700 -- "$ROOTFS/var/lib/wapa-box-auth"
+    n=$(put_tree "$tmp/var/lib/wapa-box-auth" "$ROOTFS/var/lib/wapa-box-auth")
+    for x in wapa-box-auth.key wapa-box-jellyfin.key; do
+      [[ -f $tmp/etc/$x ]] && put_back "$tmp/etc/$x" "$ROOTFS/etc/$x" && n=$((n + 1))
+    done
+    (( n )) && restored+=("Sign-in and two-factor")
+  fi
+  # wapa-box's own data, without the old machine's state.
+  if [[ -d $tmp/var/lib/wapa-box ]]; then
+    install -d -m 755 -- "$ROOTFS/var/lib/wapa-box"
+    n=$(put_tree "$tmp/var/lib/wapa-box" "$ROOTFS/var/lib/wapa-box" "$RESTORE_SKIP")
+    (( n )) && restored+=("wapa-box's own data (access levels, game saves, AniList and auto-download)")
+  fi
+
+  for s in "${stopped[@]}"; do "$SYSTEMCTL" start "$s" 2>/dev/null; done
+  (( ${#restored[@]} )) || die "Nothing in that backup belongs to anything installed here. Nothing was restored."
+  printf 'Restored from %s: %s.' "$name" "$(IFS=';'; printf '%s' "${restored[*]}" | sed 's/;/, /g')"
+  (( ${#skipped[@]} )) && printf ' Skipped: %s.' "$(IFS=';'; printf '%s' "${skipped[*]}" | sed 's/;/, /g')"
+  printf ' Settings for this machine (network, firewall, screen, VPN) stay its own.\n'
 }
 
 # ---------- btrfs ----------
@@ -263,9 +381,10 @@ case ${1:-} in
   list) list_json ;;
   path) backup_path "${2:-}" ;;
   delete) delete_backup "${2:-}" ;;
+  restore) restore_backup "${2:-}" ;;
   btrfs) btrfs_json ;;
   snapshot) snapshot "${2:-}" ;;
   snapshot-delete) snapshot_delete "${2:-}" "${3:-}" ;;
   scrub) scrub_start "${2:-}" ;;
-  *) die "Usage: backup run|list|path NAME|delete NAME|btrfs|snapshot ID|snapshot-delete ID NAME|scrub ID" ;;
+  *) die "Usage: backup run|list|path NAME|delete NAME|restore NAME|btrfs|snapshot ID|snapshot-delete ID NAME|scrub ID" ;;
 esac

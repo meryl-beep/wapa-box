@@ -510,7 +510,7 @@ remove() {   # name
   local name=$1 m
   [[ $name =~ $NAME_RE && -n $(settings | jq -r --arg n "$name" '.[$n] // empty') ]] || die "There's no drive called $name."
   if [[ -n $(drive_get "$name" moved) ]]; then
-    die "Downloads and media live on $name now. Moving them back isn't offered here: copy them back by hand first (the README says how)."
+    die "Downloads and media live on $name now. Moving them back isn't offered here: copy them back by hand first (https://github.com/meryl-beep/wapa-box/wiki/Server-tools#adding-a-drive-server-tools says how)."
   fi
   take_lock
   remove_from_libraries "$name"

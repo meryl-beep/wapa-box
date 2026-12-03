@@ -70,6 +70,14 @@
       case '/api/vpnfiles':
         await wait(600);
         return reply(200, { files: [{ name: 'wapa-box-NL-FREE-1.conf', where: 'USB stick (SanDisk)', text: CONF }] });
+      case '/api/backupfiles':
+        await wait(900);
+        return reply(200, { files: [{ id: 'b0', name: 'wapa-box-settings-20261203-055753.tar.zst', where: 'USB stick (SanDisk)', date: '2026-12-03 05:57', admins: ['alex', 'sam'] }] });
+      case '/api/backupcheck':
+        await wait(500);
+        // The demo's old passwords: anything of 8 characters or more.
+        if ((body.password || '').length < 8) return reply(400, { error: `That isn't ${body.admin}'s password on the old box.` });
+        return reply(200, { ok: true });
       case '/api/tokenfiles':
         await wait(600);
         return reply(200, { files: [{ id: 'f0', name: 'cloudflare.txt', where: 'USB stick (SanDisk)', token: 'demoToken0123456789abcdefghijABCDEFGHIJ' }] });

@@ -19,6 +19,8 @@
 # The setting is /var/lib/wapa-box/auto-update.json, written by the System page through
 # system-trigger.sh: {"mode": "off" | "nightly" | "asap", "hour": 0-23, "requireChecks": true|false}.
 # No file means off.
+#   autoupdate health   only the checks of step 6 (for repair.sh): nothing printed when all is
+#                       well, else the first problem, and a failing status
 #   WAPA_SRC   the wapa-box git clone (install.sh sets it)
 # The other WAPA_ variables below point it elsewhere, for the tests.
 set -uo pipefail
@@ -297,6 +299,14 @@ main() {
   report rolled-back "$short didn't work, so it went back to $old_short, $back."
   return 1
 }
+
+# autoupdate health: only the checks above (a few tries), for the System page's Repair (repair.sh).
+# Prints nothing when everything answers, or the first thing that doesn't; changes nothing.
+if [[ ${1:-} == health ]]; then
+  if healthy; then exit 0; fi
+  printf '%s\n' "$why"
+  exit 1
+fi
 
 mkdir -p "$STATE" "$(dirname "$LOG")"
 exec >>"$LOG" 2>&1

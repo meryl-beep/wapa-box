@@ -4,13 +4,16 @@
 # from this computer, a whole pretend install), first boot's progress from setup-tui.sh's log;
 # arch-install.sh with stand-in disk tools (the USB stick refused, the password never on a command
 # line, first boot set up); firstboot.sh (sudo only for the run, Try again, the answers deleted);
-# and setup-tui.sh --unattended with stand-in install.sh and setup.sh.
+# setup-tui.sh --unattended with stand-in install.sh and setup.sh; and moving from another box (a
+# backup on a USB stick, its Jellyfin admins, the old password checked, restored at first boot).
 #   python3 -I tests/installer_test.py
 import http.server
 import importlib.util
 import json
 import os
+import hashlib
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -58,6 +61,46 @@ class Answers(unittest.TestCase):
             clean, problem = self.check(**change)
             self.assertIsNone(clean, change)
             self.assertIn(words, problem, change)
+
+    def test_moving_from_another_box_uses_its_admin_and_its_old_password(self):
+        files = I.backup_files()
+        self.assertEqual([(f['id'], f['admins'], f['date']) for f in files], [('b0', ['alex', 'sam'], '2026-12-03 05:57')])
+        self.assertNotIn('PBKDF2', json.dumps(files), 'the page never gets the stored passwords')
+        old = {'restore': 'b0', 'admin': 'alex', 'password': 'old box password'}
+        clean, problem = self.check(**old)
+        self.assertEqual(problem, '')
+        self.assertEqual((clean['admin'], clean['user'], clean['restoreName']), ('alex', 'alex', 'wapa-box-settings-20261203-055753.tar.zst'))
+        text = I.answers_text(clean)
+        self.assertIn('RESTORE=wapa-box-settings-20261203-055753.tar.zst\n', text)
+        self.assertIn('ADMIN=alex\n', text)
+        self.assertIn('ADMIN_PW=old box password\n', text)
+        for change, words in [({'password': 'old box passwort'}, "isn't alex's password"), ({'password': ''}, "isn't alex's password"),
+                              ({'admin': 'kim'}, "old box's accounts"), ({'restore': 'b9'}, 'gone'), ({'restore': ['b0']}, 'gone')]:
+            clean, problem = self.check(**{**old, **change})
+            self.assertIsNone(clean, change)
+            self.assertIn(words, problem, change)
+        # Jellyfin took any password; the Linux login needs 8 characters, so then a second password.
+        # A name with capitals keeps them for Jellyfin; the Linux login is the same in lowercase.
+        I.BACKUPS['b0']['admins']['Kim'] = I.fake_hash('short1')
+        clean, problem = self.check(restore='b0', admin='Kim', password='short1')
+        self.assertIn('Use a second password', problem)
+        clean, problem = self.check(restore='b0', admin='Kim', password='short1', osPassword=PW)
+        self.assertEqual(problem, '')
+        self.assertEqual((clean['admin'], clean['user']), ('Kim', 'kim'))
+        # Without a backup, nothing to restore.
+        clean, _ = self.check()
+        self.assertIn('RESTORE=\n', I.answers_text(clean))
+
+    def test_jellyfins_stored_passwords_are_checked(self):
+        salt = bytes.fromhex('047BE34A00F1')
+        new = '$PBKDF2-SHA512$iterations=210000$' + salt.hex().upper() + '$' + hashlib.pbkdf2_hmac('sha512', b'pw here', salt, 210000).hex().upper()
+        self.assertTrue(I.jf_password_is('pw here', new))
+        self.assertFalse(I.jf_password_is('pw herE', new))
+        old = '$PBKDF2$iterations=1000$' + salt.hex() + '$' + hashlib.pbkdf2_hmac('sha1', b'pw here', salt, 1000).hex()
+        self.assertTrue(I.jf_password_is('pw here', old))
+        for bad in ['', None, 'plain', '$PBKDF2-MD5$iterations=1$00$00', '$PBKDF2-SHA512$iterations=x$00$00',
+                    '$PBKDF2-SHA512$iterations=1$zz$00', '$PBKDF2-SHA512$iterations=1$00$', 'x$PBKDF2$iterations=1$00$00']:
+            self.assertFalse(I.jf_password_is('pw here', bad), bad)
 
     def test_first_boot_answers_use_one_password_for_everything(self):
         clean, _ = self.check(picks=['seerr', 'shoko'])
@@ -259,6 +302,38 @@ class Server(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('[Peer]', r['files'][0]['text'])
 
+    def test_backups_on_usb_sticks_and_the_old_password_in_pretend_mode(self):
+        code, r = self.req('/api/backupfiles', {})
+        self.assertEqual((code, r['files'][0]['admins'], r['files'][0]['where']), (200, ['alex', 'sam'], 'USB stick (SanDisk)'))
+        ok = {'id': 'b0', 'admin': 'alex', 'password': 'old box password'}
+        self.assertEqual(self.req('/api/backupcheck', ok)[0], 200)
+        code, r = self.req('/api/backupcheck', {**ok, 'password': 'not it at all'})
+        self.assertEqual((code, "alex's password" in r['error']), (400, True))
+        self.assertEqual(self.req('/api/backupcheck', {**ok, 'admin': 'kim'})[0], 400)
+        self.assertEqual(self.req('/api/backupcheck', {**ok, 'id': 'b7'})[0], 400)
+        self.assertEqual(self.req('/api/install', {**GOOD, 'restore': 'b0', 'admin': 'alex', 'password': 'wrong'})[0], 400)
+
+
+@unittest.skipUnless(LINUX and shutil.which('tar') and shutil.which('zstd'), 'needs GNU tar and zstd')
+class BackupAdmins(unittest.TestCase):
+    def test_the_admins_are_read_from_the_backups_jellyfin_database(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, 'var/lib/jellyfin/data'))
+        con = sqlite3.connect(os.path.join(d, 'var/lib/jellyfin/data/jellyfin.db'))
+        # Jellyfin's tables, cut down: permission kind 0 is IsAdministrator.
+        con.executescript("CREATE TABLE Users (Id TEXT, Username TEXT, Password TEXT);"
+                          "CREATE TABLE Permissions (Id INTEGER, Kind INTEGER, UserId TEXT, Value INTEGER);"
+                          "INSERT INTO Users VALUES ('u1', 'alex', '$PBKDF2-SHA512$iterations=1$00$aa'), ('u2', 'kid', '$PBKDF2-SHA512$iterations=1$00$bb');"
+                          "INSERT INTO Permissions VALUES (1, 0, 'u1', 1), (2, 0, 'u2', 0), (3, 1, 'u2', 1);")
+        con.commit()
+        con.close()
+        with open(os.path.join(d, 'BACKUP-INFO.txt'), 'w') as f:
+            f.write('wapa-box settings backup\n')
+        tarf = os.path.join(d, 'wapa-box-settings-20261203-055753.tar.zst')
+        subprocess.run(['tar', '--zstd', '-cf', tarf, '-C', d, './BACKUP-INFO.txt', './var'], check=True)
+        self.assertEqual(I.backup_admins(tarf), {'alex': '$PBKDF2-SHA512$iterations=1$00$aa'})
+        self.assertEqual(I.backup_admins(os.path.join(d, 'missing.tar.zst')), {})
+
 
 class FirstBootLog(unittest.TestCase):
     def test_parts_from_setup_tuis_log(self):
@@ -345,12 +420,12 @@ class ArchInstall(unittest.TestCase):
         with open(self.answers, 'w') as f:
             f.write(f'ADMIN=sam\nADMIN_PW={PW}\n')
 
-    def run_it(self, disk, pw=PW, firstboot=True, update_from=None):
+    def run_it(self, disk, pw=PW, firstboot=True, update_from=None, restore=''):
         # Never GitHub from the tests: a place with nothing there, unless a test gives one.
         env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', CALLS=self.log, WAPA_ROOT=self.root, WAPA_DISK=disk,
                    USERNAME='sam', WAPA_HOSTNAME='wapa-box', TZ='Europe/Berlin', WAPA_SRC=self.src, WAPA_NM_DIR=self.nm,
                    WAPA_FIRSTBOOT=self.answers if firstboot else '',
-                   WAPA_UPDATE_FROM=update_from or os.path.join(self.d, 'no-such-repo'))
+                   WAPA_UPDATE_FROM=update_from or os.path.join(self.d, 'no-such-repo'), WAPA_RESTORE=restore)
         return subprocess.run(['bash', os.path.join(ROOT, 'installer', 'arch-install.sh')], input=pw + '\n', env=env,
                               capture_output=True, text=True, timeout=60)
 
@@ -437,6 +512,26 @@ class ArchInstall(unittest.TestCase):
         box = os.path.join(self.root, 'home', 'sam', 'wapabox')
         self.assertEqual(git(box, 'rev-parse', 'HEAD'), git(up, 'rev-parse', 'HEAD'))
         self.assertEqual(git(box, 'remote', 'get-url', 'origin'), 'https://github.com/meryl-beep/wapa-box.git')
+
+    def test_a_backup_from_the_old_box_is_copied_in_for_first_boot(self):
+        bk = os.path.join(self.d, 'wapa-box-settings-20261203-055753.tar.zst')
+        with open(bk, 'wb') as f:
+            f.write(b'backup bytes')
+        r = self.run_it('/dev/nvme0n1', restore=bk)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        folder = os.path.join(self.root, 'srv/backups/wapa-box')
+        self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+        copy = os.path.join(folder, 'wapa-box-settings-20261203-055753.tar.zst')
+        self.assertEqual(stat.S_IMODE(os.stat(copy).st_mode), 0o600, 'root only: it holds sign-in secrets')
+        with open(copy, 'rb') as f:
+            self.assertEqual(f.read(), b'backup bytes')
+        # Not a backup's name: refused before the disk is touched.
+        odd = os.path.join(self.d, 'notes.tar.zst')
+        open(odd, 'w').close()
+        open(self.log, 'w').close()
+        r = self.run_it('/dev/nvme0n1', restore=odd)
+        self.assertIn("isn't a wapa-box backup", r.stderr)
+        self.assertNotIn('wipefs', self.calls())
 
     def test_without_first_boot_answers_nothing_is_set_up_to_run(self):
         r = self.run_it('/dev/sda', firstboot=False)
@@ -591,6 +686,25 @@ echo "step $1 | $(grep -c "^Admin password	{PW}$" "$WAPA_ANSWERS") $(grep -c "^S
         self.assertIn('step https', text)
         self.assertIn('\n1\n', text, 'the token reaches setup.sh https')
         self.assertRegex(text, r'install  \| FIREWALL=', 'then install.sh again, for Dynamic DNS')
+
+    def test_a_backup_is_restored_after_the_install_and_before_the_steps(self):
+        helper = os.path.join(self.bin, 'backup-helper')
+        stub(self.bin, 'backup-helper', f'echo "backup $*" >> {self.calls}')
+        clean, _ = I.check_answers({**GOOD, 'picks': ['seerr']}, I.disks(), set(I.zones()))
+        os.environ['WAPA_BACKUP_BIN'] = helper
+        try:
+            r = self.run_tui(I.answers_text(clean) + 'RESTORE=wapa-box-settings-20261203-055753.tar.zst\n')
+        finally:
+            del os.environ['WAPA_BACKUP_BIN']
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(self.calls) as f:
+            lines = f.read().splitlines()
+        self.assertEqual([line.split(' |')[0] for line in lines[:3]], ['install --with-seerr --with-kiosk', 'backup restore wapa-box-settings-20261203-055753.tar.zst', 'step jellyfin'])
+        with open(os.path.join(self.d, 'cfg', 'wapa-box', 'answers.conf')) as f:
+            self.assertNotIn('RESTORE', f.read(), 'a later setup-tui.sh run never restores again')
+        r = self.run_tui(I.answers_text(clean) + 'RESTORE=../../etc/shadow\n')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("RESTORE isn't a backup's name", r.stderr)
 
     def test_no_password_no_run(self):
         r = self.run_tui('ADMIN=sam\nPICKS=seerr\n')

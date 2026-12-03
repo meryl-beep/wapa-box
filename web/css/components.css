@@ -2043,6 +2043,20 @@ button.card {
 .sys-step-text b { font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; }
 .sys-status { margin: 0; }
 .sys-status[data-tone="bad"] { color: var(--md-error); }
+.sys-status[data-tone="ok"] { color: var(--md-primary-text); }
+/* The Repair button's result (system.js): its steps, what needs the owner, and the end of its
+   output when something failed. A step that needs the owner is marked like a warning. */
+.sys-repair-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 12px; border-top: 1px solid var(--md-outline-variant); overflow-wrap: anywhere; }
+.sys-repair-panel .sys-label { margin: 0; }
+.sys-step[data-state="needs"] .sys-mark,
+.sys-step[data-state="needs"] b { color: var(--md-primary-text); }
+.sys-status[data-tone="warn"] { color: var(--md-primary-text); }
+.rep-needs { display: grid; gap: 10px; }
+.rep-needs:empty { display: none; }
+.rep-need { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--md-primary); background: var(--md-primary-container); }
+.rep-need p { margin: 0; }
+.rep-need .title-medium { text-transform: uppercase; letter-spacing: 0.12em; }
+.rep-login { display: grid; gap: 8px; max-width: 420px; }
 /* The VPN for downloads (vpntools.js): its state while down, what was wrong with a picked config,
    and Proton's steps. */
 .sys-label[data-tone="bad"] { color: var(--md-error); }
@@ -2050,7 +2064,7 @@ button.card {
 .vpn-problems ul { margin: 0; padding-left: 20px; color: var(--md-error); }
 .vpn-how { display: grid; gap: 4px; margin: 0; padding-left: 20px; }
 /* The Imports box: its parts are filled in together, so they space themselves. */
-.sys-imports { display: grid; gap: 10px; }
+.sys-imports { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; }
 .sys-imports p { margin: 0; }
 .sys-imports a { color: var(--md-primary-text); }
 .sys-log {

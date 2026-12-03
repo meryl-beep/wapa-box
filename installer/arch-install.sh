@@ -13,6 +13,8 @@
 #                    copied in for installer/firstboot.sh, which sets wapa-box up and deletes them.
 #                    Without it, no first-boot setup (the test VM runs setup-tui.sh itself).
 #   WAPA_FIRSTBOOT_VPN  Proton VPN's WireGuard file for first boot (mode 600, deleted after it), or nothing
+#   WAPA_RESTORE     a settings backup from another wapa-box (backup.sh's wapa-box-settings-*.tar.zst),
+#                    copied into the new box's backup folder; first boot restores it (RESTORE= in the answers)
 #   WAPA_EXTRA_PKGS  more packages for pacstrap
 #
 # Progress lines start with ">> [n/6]", which the installer's page shows.
@@ -33,6 +35,7 @@ LOCALE=${LOCALE:-en_US.UTF-8}
 KEYMAP=${KEYMAP:-us}
 FIRSTBOOT=${WAPA_FIRSTBOOT:-}
 FIRSTBOOT_VPN=${WAPA_FIRSTBOOT_VPN:-}
+RESTORE=${WAPA_RESTORE:-}
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 step() { printf '>> [%s/6] %s\n' "$1" "$2"; }
@@ -45,6 +48,10 @@ step() { printf '>> [%s/6] %s\n' "$1" "$2"; }
 [[ $KEYMAP =~ ^[A-Za-z0-9_-]+$ ]] || die "Unknown keymap: $KEYMAP"
 [[ -n $FIRSTBOOT && ! -r $FIRSTBOOT ]] && die "Can't read the first-boot answers: $FIRSTBOOT"
 [[ -n $FIRSTBOOT_VPN && ! -r $FIRSTBOOT_VPN ]] && die "Can't read the VPN file: $FIRSTBOOT_VPN"
+if [[ -n $RESTORE ]]; then
+  [[ $(basename -- "$RESTORE") =~ ^wapa-box-settings-[0-9]{8}-[0-9]{6}\.tar\.zst$ ]] || die "That isn't a wapa-box backup's name: $RESTORE"
+  [[ -f $RESTORE && -r $RESTORE ]] || die "Can't read the backup: $RESTORE"
+fi
 
 # The password: one line on standard input.
 IFS= read -r PASSWORD || true
@@ -159,6 +166,12 @@ if [[ -n $FIRSTBOOT ]]; then
   install -m 600 -- "$FIRSTBOOT" "$ROOT/var/lib/wapa-box/firstboot/answers"
   if [[ -n $FIRSTBOOT_VPN ]]; then install -m 600 -- "$FIRSTBOOT_VPN" "$ROOT/var/lib/wapa-box/firstboot/vpn.conf"; fi
   printf 'USERNAME=%s\n' "$USERNAME" > "$ROOT/var/lib/wapa-box/firstboot/user"
+  # The old box's backup, where backup.sh keeps backups (root's only: it holds sign-in secrets).
+  if [[ -n $RESTORE ]]; then
+    install -d -m 700 "$ROOT/srv/backups/wapa-box"
+    install -m 600 -- "$RESTORE" "$ROOT/srv/backups/wapa-box/$(basename -- "$RESTORE")"
+    echo "   Your backup is copied in: $(basename -- "$RESTORE")"
+  fi
   install -d -m 755 "$ROOT/etc/systemd/system"
   cat > "$ROOT/etc/systemd/system/wapa-box-firstboot.service" <<EOF
 [Unit]

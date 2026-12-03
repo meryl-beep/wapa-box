@@ -1,7 +1,7 @@
 # The Android and Google TV app (android/): its unit tests, Android's lint, and the APK to
 # install, kept with the run as an artifact. Runs when the app changes, and by hand (Actions →
 # Android app → Run workflow). Signed with the release key when the four ANDROID_* secrets are
-# set (README, "Android and Google TV app"); without them it makes a debug APK.
+# set (the wiki, "Android and Google TV app"); without them it makes a debug APK.
 # Actions are pinned to a commit, with the version beside it.
 name: Android app
 

@@ -24,7 +24,9 @@ const st = {
   vpnConf: '', vpnName: '', vpnFiles: null,   // Proton VPN's WireGuard file, from a USB stick or a file picked
   away: false, domain: '', name: '', token: '', email: '', cfOk: '',   // cfOk: the domain|token Cloudflare accepted
   tokenFile: null,   // { id, name, where, token }: the token came from this file on a USB stick (erased once accepted)
+  restoring: false, backups: null, backup: '',   // moving from another wapa-box: its backups on the USB sticks, and the one picked
 };
+const pickedBackup = () => st.restoring ? (st.backups || []).find(b => b.id === st.backup) : null;
 const $ = s => document.querySelector(s);
 const screenNow = () => (location.hash.match(/^#\/(\w+)/) || [])[1] || 'welcome';
 
@@ -137,21 +139,52 @@ const draw_ = {
   you() {
     const zones = st.info?.zones || ['UTC'];
     const s = strength(st.password);
+    const b = pickedBackup();
+    const radio = (on, attr, name, meta) => `
+          <button class="inst-row state" type="button" role="radio" aria-checked="${on}" ${attr}>
+            <span class="material-symbols-sharp" aria-hidden="true">${on ? 'radio_button_checked' : 'radio_button_unchecked'}</span>
+            <span class="inst-row-name">${name}</span><span class="inst-row-meta">${meta}</span></button>`;
     return `
       <h1 class="inst-title">You</h1>
+      <div class="inst-list" role="radiogroup" aria-label="New or moving">
+        ${radio(!st.restoring, 'data-from="new"', 'A new wapa-box', 'Start fresh')}
+        ${radio(st.restoring, 'data-from="backup"', 'Moving from another wapa-box', 'Bring back its accounts, watch history and settings from a backup')}
+      </div>
+      ${st.restoring ? `
+      <details class="inst-help-box"><summary>How to get the backup</summary>
+        <ol class="inst-steps">
+          <li>On the old wapa-box: <b>Server tools</b> → <b>Backups</b> → <b>Back up now</b>, then download it: a <b>wapa-box-settings-….tar.zst</b> file.</li>
+          <li>Copy it onto any USB stick, plug the stick into this computer, and press <b>Look on USB sticks</b>.</li>
+          <li>Movies and shows aren't in the backup: copy them over afterwards, or plug their drive in.</li>
+        </ol></details>
+      <div class="inst-list" role="radiogroup" aria-label="Backup">
+        ${(st.backups || []).map(x => radio(x.id === st.backup, `data-backup="${esc(x.id)}"`, esc(x.date), `${esc(x.name)} · ${esc(x.where)}`)).join('')}
+      </div>
+      <div class="inst-nav" style="justify-content:flex-start">
+        <button class="btn btn-tonal btn-small state" type="button" id="backup-look">Look on USB sticks</button>
+      </div>` : ''}
       <form class="inst-form" id="you" autocomplete="off" onsubmit="return false">
+        ${st.restoring ? (b ? `
+        <h2 class="inst-sub-title">Which account is yours?</h2>
+        <div class="inst-list" role="radiogroup" aria-label="Your account">
+          ${b.admins.map(a => radio(a === st.admin, `data-admin="${esc(a)}"`, esc(a), 'An admin on the old box')).join('')}
+        </div>` : '') : `
         <label class="field"><span>Your name, for signing in (lowercase, like sam)</span>
-          <input name="admin" type="text" value="${esc(st.admin)}" maxlength="32" autocapitalize="none" spellcheck="false" required></label>
+          <input name="admin" type="text" value="${esc(st.admin)}" maxlength="32" autocapitalize="none" spellcheck="false" required></label>`}
         <label class="field"><span>The server's name on your network</span>
           <input name="hostname" type="text" value="${esc(st.hostname)}" maxlength="63" autocapitalize="none" spellcheck="false" required></label>
         <label class="field"><span>Time zone</span>
           <select name="tz" class="select">${zones.map(z => `<option${z === st.tz ? ' selected' : ''}>${esc(z)}</option>`).join('')}</select></label>
+        ${st.restoring ? `
+        <label class="field"><span>${st.admin ? `${esc(st.admin)}'s` : 'Your'} password on the old box</span>
+          <input name="password" type="password" value="${esc(st.password)}" maxlength="128" required></label>
+        <p class="body-medium muted">The same password as before, for wapa-box, Jellyfin, Jellyseerr, Shoko and the Downloads page.</p>` : `
         <label class="field"><span>One strong password, for everything (at least ${st.info?.minPassword || 12} characters)</span>
           <input name="password" type="password" value="${esc(st.password)}" maxlength="128" required></label>
         <div class="inst-meter" data-level="${s}"><span></span><span></span><span></span><b>${STRENGTH[s]}</b></div>
         <label class="field"><span>The same password again</span>
           <input name="password2" type="password" value="${esc(st.password2)}" maxlength="128" required></label>
-        <p class="body-medium muted">It's the one password for wapa-box, Jellyfin, Jellyseerr, Shoko and the Downloads page, so write it down somewhere safe.</p>
+        <p class="body-medium muted">It's the one password for wapa-box, Jellyfin, Jellyseerr, Shoko and the Downloads page, so write it down somewhere safe.</p>`}
         <label class="inst-check"><input type="checkbox" name="second"${st.second ? ' checked' : ''}> Use a second password for the server's own Linux login</label>
         ${st.second ? `
         <label class="field"><span>Second password: the Linux login and sudo</span>
@@ -286,6 +319,7 @@ const draw_ = {
     const rows = [
       ['Disk (erased)', d ? `${d.model} · ${d.size}` : st.disk],
       ['Internet', st.info?.wifi?.wired ? 'Cable' : st.info?.wifi?.current?.ssid || 'Connected'],
+      ...(pickedBackup() ? [['Bringing back', `The backup from ${pickedBackup().date}`]] : []),
       ['You', st.admin], ['Server', st.hostname], ['Time zone', st.tz],
       ['Password', st.second ? 'One for wapa-box, a second for the Linux login' : 'One for everything'],
       ['Also', st.picks.map(p => CHOICE_TEXT[p][0]).join(', ') || 'Nothing else'],
@@ -331,11 +365,15 @@ function readYou() {
   st.second = f.second.checked;
 }
 function youProblem() {
-  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(st.admin)) return 'Your name: lowercase letters and digits, starting with a letter (like sam).';
+  const b = pickedBackup();
+  if (st.restoring && !b) return 'Pick the backup to bring back (Look on USB sticks), or choose A new wapa-box.';
+  if (b && !b.admins.includes(st.admin)) return 'Pick which account is yours.';
+  if (!b && !/^[a-z_][a-z0-9_-]{0,31}$/.test(st.admin)) return 'Your name: lowercase letters and digits, starting with a letter (like sam).';
   if (!/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(st.hostname)) return "The server's name: letters, digits and dashes (like wapa-box).";
   const min = st.info?.minPassword || 12;
-  if (st.password.length < min) return `The password needs at least ${min} characters.`;
-  if (st.password !== st.password2) return "The two passwords aren't the same.";
+  if (b && !st.password) return `Type ${st.admin}'s password on the old box.`;
+  if (!b && st.password.length < min) return `The password needs at least ${min} characters.`;
+  if (!b && st.password !== st.password2) return "The two passwords aren't the same.";
   if (st.second) {
     if (st.osPassword.length < min) return `The second password needs at least ${min} characters too.`;
     if (st.osPassword !== st.osPassword2) return "The second password and its repeat aren't the same.";
@@ -371,6 +409,11 @@ async function next(to) {
     readYou();
     const p = youProblem();
     if (p) { snackbar(p); return; }
+    // The old password, checked against the backup now rather than at the end.
+    if (pickedBackup()) {
+      const r = await api('/api/backupcheck', { id: st.backup, admin: st.admin, password: st.password });
+      if (r.status !== 200) { snackbar(r.data.error || "That password couldn't be checked."); return; }
+    }
   }
   if (s === 'accounts') {
     readAccounts();
@@ -391,6 +434,7 @@ async function next(to) {
       password: st.password, osPassword: st.second ? st.osPassword : '', picks: st.picks, mcEula: st.mcEula,
       anidbUser: st.anidbUser, anidbPassword: st.anidbPassword, subsUser: st.subsUser, subsPassword: st.subsPassword,
       vpnConf: st.picks.includes('transmission') ? st.vpnConf : '',
+      restore: pickedBackup() ? st.backup : '',
       outside: st.away ? { domain: st.domain, name: st.name, token: st.token, email: st.email } : null,
     });
     if (r.status !== 200) { snackbar(r.data.error || "That didn't work."); return; }
@@ -485,6 +529,46 @@ document.addEventListener('click', async e => {
     if (b.dataset.vpn === '') { st.vpnConf = st.vpnName = ''; } else if (f) { st.vpnConf = f.text; st.vpnName = f.name; }
     draw();
     $(`[data-vpn="${CSS.escape(b.dataset.vpn)}"]`)?.focus();
+    return;
+  }
+  if (b.dataset.from !== undefined) {
+    readYou();
+    st.restoring = b.dataset.from === 'backup';
+    if (!st.restoring) st.backup = '';
+    st.admin = st.password = st.password2 = '';
+    draw();
+    $(`[data-from="${b.dataset.from}"]`)?.focus();
+    return;
+  }
+  if (b.dataset.backup !== undefined) {
+    readYou();
+    st.backup = b.dataset.backup;
+    const x = pickedBackup();
+    st.admin = x && x.admins.length === 1 ? x.admins[0] : '';
+    draw();
+    $(`[data-backup="${CSS.escape(b.dataset.backup)}"]`)?.focus();
+    return;
+  }
+  if (b.dataset.admin !== undefined) {
+    readYou();
+    st.admin = b.dataset.admin;
+    draw();
+    $(`[data-admin="${CSS.escape(b.dataset.admin)}"]`)?.focus();
+    return;
+  }
+  if (b.id === 'backup-look') {
+    readYou();
+    b.disabled = true;
+    const r = await api('/api/backupfiles', {});
+    st.backups = r.data.files || [];
+    if (r.status !== 200) snackbar(r.data.error || "Couldn't look on the USB sticks.");
+    else if (!st.backups.length) snackbar('No wapa-box backup (wapa-box-settings-….tar.zst) on the USB sticks. Is the stick plugged in?');
+    else snackbar(st.backups.length === 1 ? 'Found a backup.' : `Found ${st.backups.length} backups: pick one.`);
+    if (!st.backups.some(x => x.id === st.backup)) { st.backup = st.backups.length === 1 ? st.backups[0].id : ''; st.admin = ''; }
+    const x = pickedBackup();
+    if (x && x.admins.length === 1) st.admin = x.admins[0];
+    draw();
+    $('#backup-look')?.focus();
     return;
   }
   if (b.id === 'vpn-look') {

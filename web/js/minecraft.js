@@ -288,7 +288,7 @@ function mcMount(page, ctx) {
     const j = job && typeof jobLine === 'function' ? jobLine(job) : null;
     return `
       <p class="body-medium muted sys-note">A world backup is one archive of the server's folder: the world, its settings, the whitelist, and plugins.
-        Saving pauses while it's made, so players can keep playing. Only root can read it on the server. To restore one, see README, "Minecraft server".</p>
+        Saving pauses while it's made, so players can keep playing. Only root can read it on the server. To restore one, see the wapa-box wiki, "Minecraft server".</p>
       ${j ? `<p class="body-medium sys-status" id="mc-job" role="status" data-tone="${j.tone}">${esc(j.text)}</p>` : ''}
       <div class="actions"><button class="btn btn-filled btn-small state" type="button" id="mc-backup-now"${dis}>
         <span class="material-symbols-sharp" aria-hidden="true">backup</span><span>Back up the world now</span></button></div>

@@ -193,6 +193,33 @@ function diskProblems(report, seen) {
     .filter(w => w?.id && w.since && !seen.includes(`${w.id}@${w.since}`));
 }
 
+// ---------- Repair ----------
+
+// The Repair button (repair.sh on the server, through system-trigger.sh): wapa-box set up again
+// with its saved settings, the apps' setup steps that are safe to repeat, then the same checks as
+// automatic updates. GET /status/system/repair says what the last one did (running: it's going).
+const REPAIR_POLL_MS = 2000;
+const REPAIR_MARK = { ...SYS_STEP_MARK, needs: '??' };
+const repairWhen = r => new Date(r.finished || r.started).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+// The status line under the steps: { tone, text }. tone: ok, warn, bad, or none.
+function repairSummary(r) {
+  if (!r || !r.state || r.state === 'none') return { tone: '', text: '' };
+  if (r.state === 'running' && r.running) {
+    return { tone: '', text: `Repairing since ${new Date(r.started).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. It takes a few minutes; you can leave this page and it carries on.` };
+  }
+  if (r.state === 'running') return { tone: 'bad', text: 'The repair stopped before it finished. Press Repair to try again.' };
+  const needs = Array.isArray(r.needs) ? r.needs.length : 0;
+  const also = needs === 1 ? '1 thing needs you (below)' : `${needs} things need you (below)`;
+  if (r.state === 'failed') {
+    const bad = r.problem || (r.steps || []).find(s => s.state === 'failed')?.detail || 'something stopped';
+    return { tone: 'bad', text: `Repaired ${repairWhen(r)}, but something still doesn't work: ${bad.replace(/\.$/, '')}.${needs ? ` Also, ${also}.` : ''} The details are below.` };
+  }
+  if (needs) return { tone: 'warn', text: `Repaired ${repairWhen(r)}. Everything it could fix works; ${also}.` };
+  return { tone: 'ok', text: `Repaired ${repairWhen(r)}. Everything works.` };
+}
+// The end of the output is shown only when something went wrong.
+const repairShowLog = r => !!r && (r.state === 'failed' || (r.state === 'running' && !r.running) || (r.steps || []).some(s => s.state === 'failed'));
+
 let sysDialog = null;
 // Jellyfin's lockdown as the daily check found it: a heading, the checks, and what to run for
 // the ones that aren't right. Each check is ok, bad, or unknown (couldn't tell).
@@ -279,7 +306,14 @@ async function systemPage(view) {
             <span class="material-symbols-sharp" aria-hidden="true">update</span><span>Update wapa-box</span>
           </button>
           <button class="btn btn-tonal state" type="button" id="sys-check">Check again</button>
+          <button class="btn btn-tonal state" type="button" id="sys-repair">
+            <span class="material-symbols-sharp" aria-hidden="true">build</span><span>Repair</span>
+          </button>
         </div>
+        <p class="body-medium muted sys-note">
+          Something not working right? Repair sets wapa-box up again with the settings it already has, and checks
+          that every part answers. Nothing is deleted or updated.
+        </p>
         <div class="sys-restart" id="sys-restart" hidden>
           ${px('antenna', 'px-live')}
           <div>
@@ -291,6 +325,13 @@ async function systemPage(view) {
         <ol class="sys-steps" id="sys-steps" aria-label="Steps"></ol>
         <p class="body-medium sys-status" id="sys-status" role="status"></p>
         <pre class="sys-log" id="sys-log" tabindex="0" aria-label="Update output" hidden></pre>
+        <div class="sys-repair-panel" id="rep-panel" aria-label="Repair" hidden>
+          <p class="label-large sys-label">${px('wrench')}Repair</p>
+          <ol class="sys-steps" id="rep-steps" aria-label="Repair steps"></ol>
+          <p class="body-medium sys-status" id="rep-status" role="status"></p>
+          <div class="rep-needs" id="rep-needs"></div>
+          <pre class="sys-log" id="rep-log" tabindex="0" aria-label="The end of the repair's output" hidden></pre>
+        </div>
       </section>
       <section class="sys-box" aria-label="Automatic updates" id="auto-box">
         <div class="login-head" aria-hidden="true"><span>Automatic updates</span><span>wapa-box only</span></div>
@@ -345,7 +386,11 @@ async function systemPage(view) {
   const els = {
     link: $('#sys-linkstate'), waiting: $('#sys-waiting'), run: $('#sys-run'), wapa: $('#sys-wapa'), check: $('#sys-check'),
     restart: $('#sys-restart'), reboot: $('#sys-reboot'), steps: $('#sys-steps'), status: $('#sys-status'), log: $('#sys-log'),
+    repair: $('#sys-repair'),
   };
+  let sysLast = null;         // the last system-update.json
+  let rep = null;             // the last repair (repair.json, with running and the end of its log), or null
+  let repTimer = null;
   const reader = sysLogReader();
   let raw = '';               // the output so far (its tail, once long)
   let started = null;         // which run the steps and output belong to
@@ -392,8 +437,11 @@ async function systemPage(view) {
   function showRun(s) {
     const running = !!live?.running;
     const unreachable = !live;
+    const repairing = !!rep?.running;
     els.run.disabled = running || unreachable || restarting;
-    els.run.querySelector('span:last-child').textContent = running ? 'Updating…' : 'Run all updates';
+    els.run.querySelector('span:last-child').textContent = running && !repairing ? 'Updating…' : 'Run all updates';
+    els.repair.disabled = running || unreachable || restarting;
+    els.repair.querySelector('span:last-child').textContent = repairing ? 'Repairing…' : 'Repair';
     els.wapa.disabled = running || unreachable || restarting;
     els.check.disabled = running || unreachable || restarting;
     els.link.textContent = restarting ? 'Link: lost' : unreachable ? 'Link: offline' : running ? 'Link: active' : 'Link: standby';
@@ -411,7 +459,7 @@ async function systemPage(view) {
     const who = s?.mode === 'wapa' ? `${sysWhat(s)}: ` : '';
     if (restarting) line = 'Restarting the server. This page reconnects by itself when it\'s back.';
     else if (unreachable) line = "The server's update service isn't answering. If this install is older, run sudo ./install.sh on the server to add it.";
-    else if (!s && running) line = 'Starting the update…';
+    else if (!s && running && !repairing) line = 'Starting the update…';
     else if (!s) line = 'No update has been run from here yet.';
     else if (s.state === 'running' && running) line = `${who}Updating since ${new Date(s.started).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. You can leave this page; it carries on.`;
     else if (s.state === 'running') line = who + 'The update stopped before it finished. The output below shows how far it got.';
@@ -443,7 +491,10 @@ async function systemPage(view) {
     if (s?.state === 'running' && watch === 'pending') store.set(notifyKey('sysWatch'), s.started);
     else if (s && s.state !== 'running' && watch === s.started) store.set(notifyKey('sysWatch'), null);
     if (s) showLog(await reader.read());
+    sysLast = s;
     showRun(s);
+    // A repair someone started (here or elsewhere) shows as it goes.
+    if (live?.running && !rep?.running && !wasRunning) refreshRepair();
     // A run just ended: its last step checked for updates again, so show the new list. It may
     // have been the automatic update, which says what it did.
     if (wasRunning && !live?.running) {
@@ -548,9 +599,117 @@ async function systemPage(view) {
     timer = setTimeout(refresh, 8000);
   };
 
+  // ---------- Repair ----------
+
+  function showRepair() {
+    const panel = $('#rep-panel');
+    const r = rep;
+    panel.hidden = !r || r.state === 'none';
+    if (panel.hidden) return;
+    $('#rep-steps').innerHTML = (r.steps || []).map(x => `
+      <li class="sys-step" data-state="${esc(x.state)}" data-rep-step="${esc(x.id)}">
+        <span class="sys-mark" aria-hidden="true">[${REPAIR_MARK[x.state] || '..'}]</span>
+        <span class="sys-step-text"><b>${esc(x.name)}</b>${x.detail ? `<span class="muted">${esc(x.detail)}</span>` : ''}</span>
+      </li>`).join('');
+    const sum = repairSummary(r);
+    $('#rep-status').textContent = sum.text;
+    $('#rep-status').dataset.tone = sum.tone;
+    // What only the owner can do. The one that needs the Jellyfin password takes it right here.
+    const idle = !r.running && !live?.running;
+    $('#rep-needs').innerHTML = r.running ? '' : (r.needs || []).map(n => `
+      <div class="rep-need" data-need="${esc(n.id)}">
+        <p class="title-medium">${esc(n.title)}</p>
+        <p class="body-medium">${esc(n.text)}</p>
+        ${n.steps?.length ? `<p class="body-medium muted">For: ${esc(n.steps.join(', '))}</p>` : ''}
+        ${n.password ? `
+          <form class="rep-login" data-rep-login>
+            <label class="field"><span>Jellyfin password for ${esc(session?.name || 'your account')}</span>
+              <input name="pw" type="password" required maxlength="128" autocomplete="current-password"></label>
+            <div class="actions"><button class="btn btn-filled state" type="submit" ${idle ? '' : 'disabled'}>Repair with it</button></div>
+          </form>` : ''}
+      </div>`).join('');
+    const log = $('#rep-log');
+    log.hidden = !repairShowLog(r) || !r.log;
+    if (!log.hidden) {
+      log.innerHTML = r.log.replace(/\n$/, '').split('\n').map(sysLine).join('\n');
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
+  async function refreshRepair() {
+    if (stopped) return;
+    const r = await sysRequest('/status/system/repair');
+    if (stopped) return;
+    const was = rep?.running;
+    rep = r.status === 200 && r.data ? r.data : null;
+    if (was && !rep?.running) {
+      // It just ended: the update box's buttons come back, and the bell says how it went.
+      const st = await sysState();
+      if (stopped) return;
+      live = st.status === 200 ? st.data : live;
+      snackbar(repairSummary(rep).tone === 'ok' ? 'Repair finished: everything works' : 'Repair finished. See what it says');
+    }
+    showRepair();
+    showRun(sysLast);
+    clearTimeout(repTimer);
+    if (rep?.running) repTimer = setTimeout(refreshRepair, REPAIR_POLL_MS);
+  }
+
+  // Starts a repair; login is { user, password } when the page has to send the Jellyfin password.
+  async function startRepair(login) {
+    const res = await fetch('/status/system/repair', {
+      method: 'POST', cache: 'no-store',
+      headers: { Authorization: authHeader(session?.token), ...(login ? { 'Content-Type': 'application/json' } : {}) },
+      body: login ? JSON.stringify(login) : undefined,
+    }).catch(() => null);
+    const data = res && (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null;
+    if (res?.status !== 202) {
+      snackbar(data?.error || "The repair didn't start.");
+      logError('system', data?.error || `Starting the repair: HTTP ${res?.status || 0}`);
+      return false;
+    }
+    rep = { ...(rep || {}), state: 'running', running: true, started: new Date().toISOString(), steps: [], needs: [], log: '' };
+    live = { ...live, running: true };
+    showRepair();
+    showRun(sysLast);
+    clearTimeout(repTimer);
+    repTimer = setTimeout(refreshRepair, 600);
+    return true;
+  }
+
+  els.repair.onclick = async () => {
+    const yes = await sysConfirm(`
+      <form method="dialog" class="request-panel sys-confirm">
+        <div class="login-head" aria-hidden="true"><span>Maintenance</span><span>Repair</span></div>
+        <h2 class="headline-small">Repair wapa-box now?</h2>
+        <p class="body-medium">It sets wapa-box up again with the settings it already has: its services, the web pages,
+          the TV screen, and the links between Jellyfin, Jellyseerr, Shoko, and the rest. Then it checks that every part answers.</p>
+        <p class="body-medium muted">Nothing is deleted, and nothing is updated. It takes a few minutes. Something playing may pause
+          for a moment if a service has to start again. If a part needs a password wapa-box doesn't keep, it says so at the end.</p>
+        <div class="actions">
+          <button class="btn btn-filled state" type="submit" value="yes">Repair</button>
+          <button class="btn btn-tonal state" value="no">Cancel</button>
+        </div>
+      </form>`);
+    if (!yes || stopped) return;
+    startRepair(null);
+  };
+
+  $('#rep-needs').addEventListener('submit', async e => {
+    const form = e.target.closest('[data-rep-login]');
+    if (!form) return;
+    e.preventDefault();
+    const pw = form.elements.pw.value;
+    if (!pw) { snackbar('Type your Jellyfin password first.'); return; }
+    form.querySelector('button').disabled = true;
+    const ok = await startRepair({ user: session?.name || '', password: pw });
+    form.elements.pw.value = '';
+    if (!ok && form.isConnected) form.querySelector('button').disabled = false;
+  });
+
   // ---------- Automatic updates ----------
 
-  let auto = null;       // the setting (system-trigger.sh): { mode, hour, requireChecks, watchCheck }
+  let auto = null;      // the setting (system-trigger.sh): { mode, hour, requireChecks, watchCheck }
   let autoLast = null;   // what autoupdate.sh last did (autoupdate.json)
 
   function showAuto() {
@@ -860,7 +1019,7 @@ async function systemPage(view) {
     }
   });
 
-  cleanup = () => { stopped = true; clearTimeout(timer); clearTimeout(healthTimer); clearTimeout(impTimer); clearTimeout(diskTimer); clearTimeout(vpnTimer); sysDialog?.close(); };
+  cleanup = () => { stopped = true; clearTimeout(timer); clearTimeout(healthTimer); clearTimeout(impTimer); clearTimeout(diskTimer); clearTimeout(vpnTimer); clearTimeout(repTimer); sysDialog?.close(); };
 
   // The server tools' log: only admins with two-factor on may read it (nginx asks the sign-in service).
   async function showToolsLog() {
@@ -873,7 +1032,7 @@ async function systemPage(view) {
   }
 
   showWaiting(await fetchUpdates());
-  await Promise.all([refresh(), refreshHealth(), refreshAuto(), refreshImports(), refreshDisks(), refreshVpn(), showExempt(), showToolsLog()]);
+  await Promise.all([refresh(), refreshHealth(), refreshAuto(), refreshImports(), refreshDisks(), refreshVpn(), showExempt(), showToolsLog(), refreshRepair()]);
 }
 
 // A system update started from this browser: says when it's done, unless its page is showing.

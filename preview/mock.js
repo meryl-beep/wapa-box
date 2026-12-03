@@ -855,6 +855,60 @@ ${Array.from({ length: 360 }, (_, n) => {
       }
     }, sys.tick);
   }
+  // The Repair button (repair.sh, through system-trigger.sh): a pretend repair of a few seconds.
+  // sys.repair.outcome picks how it ends: 'needs' (Jellyseerr's link needs the Jellyfin password,
+  // until a repair is sent one), 'ok', or 'fail' (the web server doesn't start; the log says why).
+  // posts keeps what each start sent (the body only: the address never has the password).
+  sys.repair = { status: null, running: false, outcome: 'needs', posts: [], log: '' };
+  function repairStart(login) {
+    const r = sys.repair;
+    const started = new Date().toISOString();
+    const withPw = !!login?.password;
+    const outcome = r.outcome === 'needs' && withPw ? 'ok' : r.outcome;
+    Object.assign(r, { running: true, log: `==== ${started}  repair (by page)\n` });
+    r.status = { state: 'running', started, finished: null, by: 'page', steps: [], needs: [], services: [], problem: null };
+    sys.running = true;
+    const script = [
+      ['install', 'Settings and services', 'done', 'Set up again: settings, file permissions, services, the web server, and the TV screen',
+        [':: Copying the front end to /usr/share/webapps/wapa-box', ':: Fixed: /etc/wapa-box.conf is readable again (644)', ':: Installed.']],
+      ['jellyfin', 'Jellyfin', 'done', 'Works', ["   + Signed in to Jellyfin with wapa-box's own key"]],
+      ['shoko', 'Shoko (anime)', 'done', 'Works', ['   + Shoko Server is running', "   + Jellyfin's Shoko plugin is signed in to Shoko"]],
+      outcome === 'needs'
+        ? ['seerr', 'Requests (Jellyseerr)', 'needs', 'Needs you: see below', ['error: No answer was given for: Password for your Jellyfin admin']]
+        : ['seerr', 'Requests (Jellyseerr)', 'done', 'Works', withPw
+          ? [`   + Signed in to Jellyfin as ${login.user}`, '   + Jellyseerr is connected to Jellyfin, with its admin']
+          : ['   + Its setup is done']],
+      ['arr', 'Automation (Sonarr, Radarr, Prowlarr)', 'skipped', 'Not installed', []],
+      outcome === 'fail'
+        ? ['health', 'Check that everything answers', 'failed', "Still not working: nginx rejects its configuration.",
+          ['Starting nginx again (failed)', 'nginx: [emerg] unknown directive "proxy_passs" in /etc/nginx/sites-enabled/wapa-box.conf:212',
+            'nginx: configuration file /etc/nginx/nginx.conf test failed']]
+        : ['health', 'Check that everything answers', 'done', 'Everything answers. Started again: Requests (Jellyseerr)', ['Starting seerr again (inactive)']],
+    ];
+    let i = 0;
+    const timer = setInterval(() => {
+      const s = script[i++];
+      if (!s) {
+        clearInterval(timer);
+        const failed = r.status.steps.some(x => x.state === 'failed');
+        r.log += `\n==== Finished${failed ? ' with problems' : ''} at ${new Date().toISOString()}\n`;
+        r.status.services = [{ name: 'nginx', label: 'Web server', state: failed ? 'failed' : 'active' }, { name: 'jellyfin', label: 'Jellyfin', state: 'active' },
+          { name: 'seerr', label: 'Requests (Jellyseerr)', state: 'active' }, { name: 'shoko-server', label: 'Shoko (anime)', state: 'active' }];
+        if (failed) r.status.problem = 'nginx rejects its configuration';
+        if (outcome === 'needs') {
+          r.status.needs = [{ id: 'jellyfin-password', title: 'Your Jellyfin password, once', password: true, steps: ['Requests (Jellyseerr)'],
+            text: "wapa-box doesn't keep your Jellyfin password, and this part needs it once to connect things to Jellyfin. Type it below and press Repair again. It's used for this repair only." }];
+        }
+        Object.assign(r.status, { state: failed ? 'failed' : 'done', finished: new Date().toISOString() });
+        r.running = false;
+        sys.running = false;
+        return;
+      }
+      const [id, name, state, detail, lines] = s;
+      r.log += `\n== ${name} ==\n${lines.map(l => `${l}\n`).join('')}${detail}\n`;
+      r.status.steps.push({ id, name, state, detail });
+    }, sys.tick);
+  }
   // Automatic wapa-box updates: the setting (auto-update.json, through system-trigger.sh) and what
   // autoupdate.sh last did (autoupdate.json): it updated last night, and has just skipped a
   // version whose tests failed. auto.watchCheck false plays a server without a Jellyfin key.
@@ -980,6 +1034,22 @@ ${Array.from({ length: 360 }, (_, n) => {
     if (action === 'POST update-wapa') {
       if (sys.running) return sysJson({ error: 'An update is already running.' }, 409);
       sysStart('wapa');
+      return sysJson({ started: true }, 202);
+    }
+    if (action === 'GET repair') {
+      const r = sys.repair;
+      return sysJson(r.status ? { ...r.status, running: r.running, log: r.log.split('\n').slice(-80).join('\n') } : { state: 'none', running: false, log: '' });
+    }
+    if (action === 'POST repair') {
+      if (sys.running) return sysJson({ error: 'An update or a repair is running. Try again when it is done.' }, 409);
+      let login = null;
+      if (opts.body) {
+        try { login = JSON.parse(opts.body); } catch { return sysJson({ error: 'Send the name and password as JSON, at most 1 KB.' }, 400); }
+        if (!/^[A-Za-z0-9._@ -]{1,64}$/.test(login?.user || '')) return sysJson({ error: 'That is not a Jellyfin account name.' }, 400);
+        if (!login.password || login.password.length > 128) return sysJson({ error: 'Type the password: at most 128 characters.' }, 400);
+      }
+      sys.repair.posts.push({ url, body: opts.body || null });
+      repairStart(login);
       return sysJson({ started: true }, 202);
     }
     if (action === 'GET health') return sysJson(health());

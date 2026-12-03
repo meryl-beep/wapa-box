@@ -24,6 +24,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SETUP=${WAPA_SETUP_SH:-$HERE/setup.sh}
 INSTALL=${WAPA_INSTALL_SH:-$HERE/install.sh}
+BACKUP_HELPER=${WAPA_BACKUP_BIN:-/usr/lib/wapa-box/backup}
 JF=${WAPA_JF:-http://127.0.0.1:8096}
 MEDIA=${WAPA_MEDIA:-/srv/media}
 SAVED=${XDG_CONFIG_HOME:-$HOME/.config}/wapa-box/answers.conf
@@ -225,7 +226,7 @@ KEYS=(PICKS SERVER_NAME ADMIN EMAIL MOVIES SHOWS ANIME DOWNLOADS TR_ACCESS VPN_F
 PICKS='seerr transmission headless lockdown firewall'
 SERVER_NAME=$(uname -n) ADMIN=$ME EMAIL='' MOVIES=$MEDIA/movies SHOWS=$MEDIA/shows ANIME=$MEDIA/anime
 DOWNLOADS=/srv/downloads TR_ACCESS=1 VPN_FILE='' PORT=8080 DOMAIN='' HTTPS_NAME='' LE_EMAIL='' SHOKO_USER='' ANIDB_USER='' OS_USER='' ANILIST_ID='' MC_EULA=2
-ADMIN_PW='' SHOKO_PW='' ANIDB_PW='' OS_PW='' CF_TOKEN='' made=()
+ADMIN_PW='' SHOKO_PW='' ANIDB_PW='' OS_PW='' CF_TOKEN='' RESTORE='' made=()
 load_answers() {
   local line k v
   [[ -r $1 ]] || return 0
@@ -514,6 +515,11 @@ run_all() {
   say "Installing. Each part keeps a log in $LOGS"
   rest=("${steps[@]}")
   step install "Installing the apps (the longest part, about 15 minutes)" sudo env "${env[@]}" bash "$INSTALL" "${flags[@]}"
+  # A backup from the old box (the USB installer copied it in): its accounts and data back before
+  # the steps, which then find Jellyfin and the rest already set up and sign in to them.
+  if [[ -n $RESTORE ]]; then
+    step restore "Bringing back your backup" sudo "$BACKUP_HELPER" restore "$RESTORE"
+  fi
   # Plain names: the first-boot page shows these to people who may not know Linux or the apps.
   local -A title=([jellyfin]="Setting up Jellyfin and your account" [libraries]="Adding your media folders"
     [plugins]="Adding Jellyfin's extras (subtitles, anime details)" [gpu]="Getting the graphics chip ready for video"
@@ -537,7 +543,7 @@ run_all() {
 load_secrets() {
   local line k v
   while IFS= read -r line || [[ -n $line ]]; do
-    [[ $line =~ ^(ADMIN_PW|SHOKO_PW|ANIDB_PW|OS_PW|CF_TOKEN)=(.*)$ ]] || continue
+    [[ $line =~ ^(ADMIN_PW|SHOKO_PW|ANIDB_PW|OS_PW|CF_TOKEN|RESTORE)=(.*)$ ]] || continue
     k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
     printf -v "$k" '%s' "$v"
   done < "$1"
@@ -550,6 +556,7 @@ if [[ -n $unattended ]]; then
   load_secrets "$unattended"
   [[ -n $ADMIN_PW ]] || die "$unattended has no ADMIN_PW, the password for Jellyfin and the rest."
   [[ $ADMIN =~ ^[A-Za-z0-9._@-]{1,64}$ ]] || die "$unattended: ADMIN isn't a name Jellyfin takes."
+  [[ -z $RESTORE || $RESTORE =~ ^wapa-box-settings-[0-9]{8}-[0-9]{6}\.tar\.zst$ ]] || die "$unattended: RESTORE isn't a backup's name."
   say "Setting up wapa-box with the answers in $unattended"
 else
   load_answers "$from"

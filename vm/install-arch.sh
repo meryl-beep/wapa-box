@@ -2,7 +2,7 @@
 # Installs a minimal Arch Linux for the wapa-box test VM. Run as root in the Arch ISO's live
 # system (over SSH), from a copy of the repo (installer/arch-install.sh does the work; the USB
 # installer uses the same script). Wipes the VM's disk.
-#   USERNAME=you PASSWORD=... WAPA_HOSTNAME=wapa-box-vm TZ=America/New_York ./install-arch.sh
+#   USERNAME=you PASSWORD=... WAPA_HOSTNAME=wapa-box-vm TZ=Region/City ./install-arch.sh
 # The password is read from the environment so it never appears on a command line in history.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

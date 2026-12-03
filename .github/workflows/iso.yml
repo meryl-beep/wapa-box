@@ -2,7 +2,7 @@
 # (Actions → USB installer image → Run workflow, once this file is on the default branch), and on a
 # push that changes iso/ or installer/. The image is kept as the
 # run's artifact "wapa-box-iso" for 14 days: download it, unzip it, and write the .iso to a USB
-# stick (README: Installing from a USB stick). The Tests workflow and automatic updates don't
+# stick (the wiki: Install from a USB stick). The Tests workflow and automatic updates don't
 # depend on it. Actions are pinned to a commit, with the version beside it.
 name: USB installer image
 

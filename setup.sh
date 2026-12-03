@@ -522,6 +522,19 @@ jf_sign_in() {
   first_user='' first_pw=''
   JF_TOKEN=''
   jf_auth
+  # The System page's Repair (repair.sh, WAPA_REPAIR) has nobody's password unless the page sent
+  # one: it signs in with wapa-box's own Jellyfin key (an admin key, root only), when there is one.
+  if [[ -n ${WAPA_REPAIR:-} && -z $user ]] && ! preset "Jellyfin admin username" >/dev/null && sudo test -s "$JF_KEY_FILE"; then
+    JF_TOKEN=$(sudo cat -- "$JF_KEY_FILE" | tr -d '[:space:]')
+    jf_auth
+    if jf GET /System/Configuration >/dev/null 2>&1; then
+      ok "Signed in to Jellyfin with wapa-box's own key"
+      return 0
+    fi
+    warn "Jellyfin didn't take wapa-box's own key."
+    JF_TOKEN=''
+    jf_auth
+  fi
   for _ in 1 2 3; do
     [[ -n $user ]] || user=$(ask "Jellyfin admin username" "$jf_admin")
     [[ -n $pw ]] || pw=$(secret "Password for $user")
@@ -1451,6 +1464,9 @@ seerr_first_run() {
   local url=$1 email libs id
   [[ $url == http://127.0.0.1* || $url == http://localhost* ]] || return 1
   need_jf
+  # Signed in with wapa-box's key (a repair): Jellyseerr's link needs the admin's own password,
+  # which stops here as a question nobody answered, so the repair can ask for it.
+  if [[ -z $jf_pass && -n ${WAPA_REPAIR:-} ]]; then secret "Password for your Jellyfin admin" >/dev/null; fi
   [[ -n $jf_pass ]] || return 1
   email=$(ask_until "Your email, for your Jellyseerr account (nothing is sent; Enter for none)" "" is_email_or_none "an email address, or nothing")
   sapi() { local m=$1 p=$2; shift 2; curl -fs --max-time 60 -b "$TMP/seerr.jar" -c "$TMP/seerr.jar" -X "$m" -H 'Content-Type: application/json' "$@" "$url$p"; }
@@ -2903,7 +2919,7 @@ step_status() {
 
 # Optional, and off unless asked for. Transmission, and nothing else on the server, goes through
 # Proton VPN over WireGuard, with a port forwarded through NAT-PMP, and stops while the tunnel is
-# down (install.sh --with-vpn; README, "VPN for downloads"). The WireGuard config comes from a file
+# down (install.sh --with-vpn; the wiki, "VPN for downloads"). The WireGuard config comes from a file
 # named here or pasted (not shown as it's pasted); vpn.py checks it and saves it for root only, then
 # install.sh moves Transmission into the tunnel. Server tools' VPN tab in the browser does the same.
 VPN_SAVED=${WAPA_VPN_CONF:-/etc/wapa-box/vpn/proton.conf}

@@ -4,6 +4,10 @@
 #   GET  /health    uptime, load, memory, temperatures, disks, addresses, services, and the GPU test
 #   POST /update    starts the system update (system-update.sh, as wapa-box-system-update.service)
 #   POST /update-wapa  updates wapa-box alone (system-update.sh wapa, as wapa-box-wapa-update.service)
+#   GET  /repair    the running or last repair (repair.json), with the end of its output (repair.log)
+#   POST /repair    starts a repair (repair.sh, as wapa-box-repair.service). The body may be
+#                   {"user": ..., "password": ...}: a Jellyfin admin's sign-in, for the one part that
+#                   needs it; left root-only under /run for repair.sh, which deletes it at once
 #   GET  /auto      the automatic updates setting (auto-update.json, for autoupdate.sh), and
 #                   whether autoupdate.sh can see who is watching (a Jellyfin key is there)
 #   POST /auto/<off|nightly|asap>/<hour 0-23>/<checks|nochecks>   sets it
@@ -85,6 +89,8 @@ STATE=${WAPA_STATE:-/var/lib/wapa-box}
 CONF=${WAPA_CONF:-/etc/wapa-box.conf}
 UPDATE=wapa-box-system-update.service
 WAPA_UPDATE=wapa-box-wapa-update.service
+REPAIR=wapa-box-repair.service
+REPAIR_RUN=${WAPA_REPAIR_RUN:-/run/wapa-box-repair}
 LOCK=${WAPA_LOCK:-/run/wapa-box-update.lock}
 JF_KEY=${WAPA_JF_KEY:-/etc/wapa-box-jellyfin.key}
 SERVICES=(jellyfin nginx transmission transmission-daemon shoko-server jellyseerr seerr sshd avahi-daemon nvidia-persistenced wapa-box-minecraft)
@@ -95,9 +101,10 @@ answer() {   # status, JSON body
     "$1" "${#2}" "$2"
   exit 0
 }
-# An update from this page, or the automatic one while it updates (it holds the lock then).
+# An update from this page, a repair, or the automatic update while it updates (each holds the lock then).
 running() {
-  systemctl is-active --quiet "$UPDATE" || systemctl is-active --quiet "$WAPA_UPDATE" || ! flock -n "$LOCK" true 2>/dev/null
+  systemctl is-active --quiet "$UPDATE" || systemctl is-active --quiet "$WAPA_UPDATE" || systemctl is-active --quiet "$REPAIR" ||
+    ! flock -n "$LOCK" true 2>/dev/null
 }
 # Arch removes the running kernel's modules when it installs a new kernel.
 restart_needed() { [[ ! -d $MODULES/$(uname -r) ]]; }
@@ -889,6 +896,37 @@ if [[ $method == POST && $path =~ ^/auto/(off|nightly|asap)/([0-9]|1[0-9]|2[0-3]
     answer '200 OK' "$(auto_now)"
   fi
   answer '500 Internal Server Error' '{"error":"The setting could not be saved."}'
+fi
+
+# The Repair button (repair.sh): what it did, or is doing, and the end of its output. The output
+# stays root-only on disk; nginx passes this on to Jellyfin admins at home only.
+repair_now() {
+  local log='' on=false
+  if systemctl is-active --quiet "$REPAIR"; then on=true; fi
+  if [[ -f $STATE/repair.log ]]; then log=$(tail -n 80 -- "$STATE/repair.log" | tail -c 20000); fi
+  jq -c --arg log "$log" --argjson on "$on" '. + {running: $on, log: $log}' "$STATE/repair.json" 2>/dev/null ||
+    jq -nc --argjson on "$on" '{state: "none", running: $on, log: ""}'
+}
+if [[ $method == GET && $path == /repair ]]; then answer '200 OK' "$(repair_now)"; fi
+if [[ $method == POST && $path == /repair ]]; then
+  if running; then answer '409 Conflict' '{"error":"An update or a repair is running. Try again when it is done."}'; fi
+  if admin_busy; then answer '409 Conflict' '{"error":"A server tool action is running (Server tools). Try again when it is done."}'; fi
+  rm -f -- "$REPAIR_RUN/login"
+  if (( body_len > 0 )); then
+    # A Jellyfin admin's name and password, for Jellyseerr's link: never in the address or a log.
+    read_body 1024 || answer '400 Bad Request' '{"error":"Send the name and password as JSON, at most 1 KB."}'
+    r_user=$(jq -r 'if type == "object" and (.user | type) == "string" then .user else empty end' 2>/dev/null <<<"$body")
+    r_pw=$(jq -r 'if type == "object" and (.password | type) == "string" then .password else empty end' 2>/dev/null <<<"$body")
+    if [[ ! $r_user =~ ^[A-Za-z0-9._@\ -]{1,64}$ ]]; then answer '400 Bad Request' '{"error":"That is not a Jellyfin account name."}'; fi
+    if [[ -z $r_pw || ${#r_pw} -gt 128 || $r_pw == *[[:cntrl:]]* ]]; then answer '400 Bad Request' '{"error":"Type the password: at most 128 characters."}'; fi
+    if ! (umask 077 && mkdir -p -- "$REPAIR_RUN" && chmod 700 -- "$REPAIR_RUN" && printf '%s\n%s\n' "$r_user" "$r_pw" > "$REPAIR_RUN/login"); then
+      answer '500 Internal Server Error' '{"error":"The password could not be handed to the repair."}'
+    fi
+    r_pw=''
+  fi
+  if systemctl start --no-block "$REPAIR"; then answer '202 Accepted' '{"started":true}'; fi
+  rm -f -- "$REPAIR_RUN/login"
+  answer '500 Internal Server Error' '{"error":"The repair did not start. Check: journalctl -u wapa-box-repair"}'
 fi
 
 case "$method $path" in

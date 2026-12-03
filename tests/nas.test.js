@@ -306,6 +306,77 @@ test('a settings backup: the settings and databases, no media or logs, root only
   assert.match(sb.toolsLog(), /\ttimer\t-\tbackup\t-\tok: Backed up/);
 });
 
+test('restoring a backup on a new box: accounts and data back, the new machine\'s own settings kept', { skip: !tarOk }, async () => {
+  const sb = sandbox();
+  const old = backupFixture(sb);
+  const putIn = (top, p, text = 'x') => { fs.mkdirSync(path.dirname(path.join(top, p)), { recursive: true }); fs.writeFileSync(path.join(top, p), text); };
+  putIn(old, '/var/lib/wapa-box/permissions.json', '{"users":{"u1":"download"}}');
+  putIn(old, '/var/lib/wapa-box/saves/u1/gba/game.srm', 'SAVE');
+  putIn(old, '/var/lib/wapa-box/airing/autograb.json', '{"shows":[1]}');
+  putIn(old, '/var/lib/wapa-box/gpu.json', '{"old":"machine"}');
+  putIn(old, '/var/lib/wapa-box/airing/week-1796619600.json', 'cache');
+  assert.equal((await backup(sb, ['run'], { WAPA_NOW: '20261203-055753' })).code, 0);
+  const name = 'wapa-box-settings-20261203-055753.tar.zst';
+
+  // The new box: just installed, its own settings, Jellyseerr and Shoko but no Sonarr.
+  const fresh = path.join(sb.dir, 'fresh');
+  putIn(fresh, '/etc/wapa-box.conf', 'PORT=80\nKIOSK=on\n');
+  putIn(fresh, '/etc/wapa-box/firewall.nft', 'table inet new_box\n');
+  putIn(fresh, '/etc/wapa-box-jellyfin.key', 'new-key\n');
+  fs.chmodSync(path.join(fresh, 'etc/wapa-box-jellyfin.key'), 0o640);
+  putIn(fresh, '/var/lib/jellyfin/data/jellyfin.db', 'SQLITE new box');
+  putIn(fresh, '/var/lib/jellyfin/data/jellyfin.db-wal', 'stale wal');
+  putIn(fresh, '/var/lib/seerr/settings.json', '{"new":true}');
+  putIn(fresh, '/var/lib/shoko/settings-server.json', '{}');
+  putIn(fresh, '/var/lib/wapa-box/gpu.json', '{"new":"machine"}');
+  putIn(fresh, '/var/lib/wapa-box/firstboot/answers', 'ADMIN=sam');
+  const dir = path.join(sb.dir, 'fresh-backups');
+  fs.mkdirSync(dir, { mode: 0o700 });
+  fs.copyFileSync(path.join(sb.env.WAPA_BACKUP_DIR, name), path.join(dir, name));
+  // Jellyfin and Jellyseerr run; the restore stops them for it and starts them again.
+  sb.stub('systemctl', '[[ $1 == is-active ]] && [[ $3 == jellyfin || $3 == seerr ]] && exit 0\n[[ $1 == is-active ]] && exit 3\nexit 0');
+  const env = { WAPA_ROOTFS: fresh, WAPA_BACKUP_DIR: dir, WAPA_CONF: path.join(fresh, 'etc/wapa-box.conf') };
+  const r = await backup(sb, ['restore', name], env);
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.match(r.out, /^Restored from wapa-box-settings-20261203-055753\.tar\.zst: Jellyfin \(accounts, watch history, libraries\), Requests \(Jellyseerr\), Shoko, Sign-in and two-factor, wapa-box's own data/);
+  assert.match(r.out, /Skipped: Sonarr \(not installed here\)/);
+  const read = p => fs.readFileSync(path.join(fresh, p), 'utf8');
+  assert.equal(read('var/lib/jellyfin/data/jellyfin.db'), 'SQLITE jellyfin');
+  assert.ok(!fs.existsSync(path.join(fresh, 'var/lib/jellyfin/data/jellyfin.db-wal')), 'the new box\'s -wal beside a restored database goes');
+  assert.equal(read('var/lib/jellyfin/data/library.db'), 'SQLITE library');
+  assert.equal(read('etc/jellyfin/logging.json'), '{}');
+  assert.equal(read('var/lib/seerr/db/db.sqlite3'), 'SQLITE seerr');
+  assert.equal(read('var/lib/shoko/SQLite/JMMServer.db3'), 'SQLITE shoko');
+  assert.ok(!fs.existsSync(path.join(fresh, 'var/lib/sonarr')), 'nothing made for a program that isn\'t here');
+  assert.equal(read('var/lib/wapa-box-auth/users.json'), '{"secret": "totp"}');
+  assert.equal(read('etc/wapa-box-jellyfin.key'), 'secret-key\n', 'the key that goes with the restored Jellyfin');
+  assert.equal(fs.statSync(path.join(fresh, 'etc/wapa-box-jellyfin.key')).mode & 0o777, 0o640, 'with the mode of the one it replaced');
+  assert.equal(read('var/lib/wapa-box/permissions.json'), '{"users":{"u1":"download"}}');
+  assert.equal(read('var/lib/wapa-box/saves/u1/gba/game.srm'), 'SAVE');
+  assert.equal(read('var/lib/wapa-box/airing/autograb.json'), '{"shows":[1]}');
+  // This machine's own: its settings, firewall, hardware state and first boot are untouched.
+  assert.equal(read('etc/wapa-box.conf'), 'PORT=80\nKIOSK=on\n');
+  assert.equal(read('etc/wapa-box/firewall.nft'), 'table inet new_box\n');
+  assert.equal(read('var/lib/wapa-box/gpu.json'), '{"new":"machine"}');
+  assert.equal(read('var/lib/wapa-box/firstboot/answers'), 'ADMIN=sam');
+  assert.ok(!fs.existsSync(path.join(fresh, 'var/lib/wapa-box/airing/week-1796619600.json')), 'no old caches');
+  // Stopped for it, started again: only what was running.
+  const sc = sb.read('systemctl.log');
+  assert.match(sc, /stop jellyfin[\s\S]*stop seerr[\s\S]*start jellyfin[\s\S]*start seerr/);
+  assert.doesNotMatch(sc, /(stop|start) (sonarr|shoko-server)/);
+  assert.deepEqual(fs.readdirSync(dir), [name], 'no working folder left behind');
+
+  // Not ours, or not a wapa-box backup: refused, nothing touched.
+  assert.equal((await backup(sb, ['restore', '../x.tar.zst'], env)).code, 1);
+  const evil = path.join(sb.dir, 'evil');
+  putIn(evil, '/BACKUP-INFO.txt', 'x');
+  fs.symlinkSync('/etc/shadow', path.join(evil, 'link'));
+  spawnSync('tar', ['--zstd', '-cf', path.join(dir, 'wapa-box-settings-20261203-060000.tar.zst'), '-C', evil, '.']);
+  const bad = await backup(sb, ['restore', 'wapa-box-settings-20261203-060000.tar.zst'], env);
+  assert.equal(bad.code, 1);
+  assert.match(bad.err, /links in it/);
+});
+
 test('backups through the trigger: a background job, a delete, and a download on its own socket', { skip: !tarOk }, async () => {
   const sb = sandbox();
   backupFixture(sb);

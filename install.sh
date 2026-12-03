@@ -145,7 +145,7 @@ seerr_unit() {
 # address, and everything else on the server keeps the normal connection. Its remote control stays
 # on 127.0.0.1:9091 (for nginx, tr-filter.py, Sonarr, Radarr) through wapa-box-vpn-rpc.socket, which
 # hands each connection into the namespace, so the Downloads page still answers while the tunnel is
-# down. README, "VPN for downloads", says why a namespace rather than policy routing.
+# down. The wiki (Downloads, "VPN for downloads") says why a namespace rather than policy routing.
 
 # Writes a file from standard input when that says something new; true when it did.
 vpn_put() {
@@ -413,7 +413,7 @@ if $uninstall; then
   rm -f -- /etc/systemd/system/wapa-box-trigger.socket /etc/systemd/system/wapa-box-trigger@.service \
     /etc/systemd/system/wapa-box-system-update.service /etc/systemd/system/wapa-box-gpu.service \
     /usr/lib/wapa-box/system-trigger /usr/lib/wapa-box/files /usr/lib/wapa-box/system-update /usr/lib/wapa-box/gpu \
-    /etc/systemd/system/wapa-box-wapa-update.service
+    /etc/systemd/system/wapa-box-wapa-update.service /etc/systemd/system/wapa-box-repair.service /usr/lib/wapa-box/repair
   # Automatic updates would install wapa-box again, so they go too, with their setting and key.
   systemctl disable --now wapa-box-autoupdate.timer 2>/dev/null || true
   rm -f -- /etc/systemd/system/wapa-box-autoupdate.timer /etc/systemd/system/wapa-box-autoupdate.service \
@@ -1195,7 +1195,7 @@ find "$WEBROOT" -type f -exec chmod 644 {} +
 # publishes each release (the GitHub release is a 300 MB .7z of every core). Pinned: the version
 # and each file's SHA-256; a file that doesn't match stops the install. Fetched once per version;
 # nginx serves them from $EJS_DIR, so browsers never load EmulatorJS from its CDN. Each core's own
-# license comes inside it (snes9x and genesis_plus_gx are for non-commercial use: see README.md).
+# license comes inside it (snes9x and genesis_plus_gx are for non-commercial use: see the wiki, Games).
 # Games and BIOS files are never fetched: admins put them in $GAMES_DIR.
 EJS_VERSION=4.2.3
 EJS_PKGS=(
@@ -1249,7 +1249,7 @@ if $with_games; then
   if [[ ! -e $GAMES_DIR ]]; then
     install -d -m 755 "$GAMES_DIR"
     for s in "${GAME_SYSTEMS[@]}"; do install -d -m 755 "$GAMES_DIR/$s"; done
-    say "Made $GAMES_DIR, with a folder per system (${GAME_SYSTEMS[*]}). Put games in them; see README.md, Games."
+    say "Made $GAMES_DIR, with a folder per system (${GAME_SYSTEMS[*]}). Put games in them; see https://github.com/meryl-beep/wapa-box/wiki/Games"
   fi
 fi
 
@@ -1751,6 +1751,22 @@ Type=oneshot
 Environment=WAPA_SRC=$SRC
 ExecStart=/usr/lib/wapa-box/system-update wapa
 TimeoutStartSec=1h
+EOF
+# The System page's Repair button (repair.sh): install.sh again with the saved settings and no
+# pull, the apps' setup steps that are safe to repeat, and the same checks as automatic updates.
+install -D -m 755 -- "$SRC/repair.sh" /usr/lib/wapa-box/repair
+cat > /etc/systemd/system/wapa-box-repair.service <<EOF
+[Unit]
+Description=Repair wapa-box: set it up again with the saved settings (from the System page)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0022
+Environment=WAPA_SRC=$SRC
+ExecStart=/usr/lib/wapa-box/repair
+TimeoutStartSec=2h
 EOF
 # Automatic wapa-box updates (autoupdate.sh). The timer runs it every 15 minutes, and the System
 # page's setting (off until it's changed) decides whether a run does anything.

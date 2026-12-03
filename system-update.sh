@@ -186,7 +186,7 @@ if [[ $MODE == all && -n $pkg ]]; then
     # that just failed would mix old and new packages, which Arch doesn't support.
     step_end skipped "Waits for the Arch packages to update first."
   elif [[ -z $latest && $pkg == jellyseerr ]]; then
-    step_end skipped "Jellyseerr's AUR package is now called seerr, so jellyseerr gets no more updates. README.md (Requests) says how to move to it."
+    step_end skipped "Jellyseerr's AUR package is now called seerr, so jellyseerr gets no more updates. https://github.com/meryl-beep/wapa-box/wiki/Requests says how to move to it."
   elif [[ -z $latest ]]; then
     step_end failed "Couldn't ask the AUR for $pkg's newest version."
   elif (( $(vercmp "$installed" "$latest") >= 0 )); then
