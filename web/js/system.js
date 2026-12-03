@@ -81,7 +81,8 @@ const sysDuration = (from, to) => {
 
 // One line of output, coloured by what it says. Progress bars rewrite their line with \r.
 function sysLine(raw) {
-  const line = raw.slice(raw.lastIndexOf('\r') + 1);
+  // install.sh colours its "::" marks for a terminal; here the codes would show as text.
+  const line = raw.slice(raw.lastIndexOf('\r') + 1).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   const cls = /^== .* ==$/.test(line) ? 'sys-l-step'
     : /^====/.test(line) ? 'sys-l-head'
     : /\b(error|failed|fatal)\b/i.test(line) ? 'sys-l-bad'

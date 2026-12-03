@@ -102,8 +102,14 @@ answer() {   # status, JSON body
   exit 0
 }
 # An update from this page, a repair, or the automatic update while it updates (each holds the lock then).
+# Whether a job (a oneshot service) is going. While one runs systemd calls it "activating", and
+# "systemctl is-active" then fails, so that alone said a running repair had stopped.
+going() {
+  case $(systemctl is-active "$1" 2>/dev/null) in active|activating|reloading|deactivating) return 0 ;; esac
+  return 1
+}
 running() {
-  systemctl is-active --quiet "$UPDATE" || systemctl is-active --quiet "$WAPA_UPDATE" || systemctl is-active --quiet "$REPAIR" ||
+  going "$UPDATE" || going "$WAPA_UPDATE" || going "$REPAIR" ||
     ! flock -n "$LOCK" true 2>/dev/null
 }
 # Arch removes the running kernel's modules when it installs a new kernel.
@@ -902,7 +908,7 @@ fi
 # stays root-only on disk; nginx passes this on to Jellyfin admins at home only.
 repair_now() {
   local log='' on=false
-  if systemctl is-active --quiet "$REPAIR"; then on=true; fi
+  if going "$REPAIR"; then on=true; fi
   if [[ -f $STATE/repair.log ]]; then log=$(tail -n 80 -- "$STATE/repair.log" | tail -c 20000); fi
   jq -c --arg log "$log" --argjson on "$on" '. + {running: $on, log: $log}' "$STATE/repair.json" 2>/dev/null ||
     jq -nc --argjson on "$on" '{state: "none", running: $on, log: ""}'

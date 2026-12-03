@@ -32,7 +32,7 @@ function page() {
   };
   vm.createContext(ctx);
   for (const f of ['web/js/notify.js', 'web/js/system.js']) vm.runInContext(read(f), ctx, { filename: f });
-  return vm.runInContext('({ repairSummary, repairShowLog, REPAIR_MARK })', ctx);
+  return vm.runInContext('({ repairSummary, repairShowLog, REPAIR_MARK, sysLine })', ctx);
 }
 const at = '2026-12-02T20:00:00Z';
 const stepOf = (id, state, detail = '') => ({ id, name: id, state, detail });
@@ -71,6 +71,12 @@ test('Repair, on the page: the output shows only when something failed', () => {
   assert.equal(repairShowLog({ state: 'running', running: false, steps: [] }), true);
 });
 
+test('Repair log: install.sh\'s terminal colours are left out', () => {
+  const { sysLine } = page();
+  assert.equal(sysLine('\x1b[1;31m::\x1b[0m Setting up Transmission'), ':: Setting up Transmission');
+  assert.equal(sysLine('\x1b[1;31m::\x1b[0m error: it failed'), '<span class="sys-l-bad">:: error: it failed</span>');
+});
+
 // ---------- A scratch server ----------
 
 function sandbox({ seerr = true, shoko = true, arr = false } = {}) {
@@ -94,11 +100,11 @@ svc() { local s=\${1%.service}; printf '%s' "$s"; }
 st() { cat "$FX/state/$1" 2>/dev/null || echo active; }
 case $1 in
   cat) grep -qx "$(svc "$2")" "$FX/installed" ;;
-  is-active) if [[ $2 == --quiet ]]; then
-      # The update and repair services run only when a test says so (fx/repairing).
-      case $3 in *repair*) [[ -e $FX/repairing ]]; exit ;; *update*) exit 3 ;; esac
-      [[ $(st "$(svc "$3")") == active ]]
-    else s=$(st "$(svc "$2")"); echo "$s"; [[ $s == active ]]; fi ;;
+  is-active) q=; [[ $2 == --quiet ]] && { q=1; shift; }
+    # The update and repair services run only when a test says so (fx/repairing); a running
+    # oneshot service is "activating", which fails, as systemctl's does.
+    case $2 in *repair*) s=inactive; [[ -e $FX/repairing ]] && s=activating ;; *update*) s=inactive ;; *) s=$(st "$(svc "$2")") ;; esac
+    [[ $q ]] || echo "$s"; [[ $s == active ]] ;;
   is-enabled) grep -qx "$(svc "$3")" "$FX/enabled" ;;
   restart) n=$(svc "$2"); [[ -e $FX/restart-fails ]] || echo active > "$FX/state/$n" ;;
   start) exit "$(cat "$FX/start.rc" 2>/dev/null || echo 0)" ;;
