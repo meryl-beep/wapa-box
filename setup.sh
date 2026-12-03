@@ -1489,7 +1489,10 @@ step_seerr() {
   # With Automation, that step adds Transmission to Sonarr and Radarr itself.
   local client='' auto=false
   if arr_installed; then auto=true; fi
-  if ! $auto && [[ -n $(saved TR_URL) ]]; then
+  # Radarr or Sonarr set up by hand (not by Automation): they need Transmission added. With neither
+  # there, nothing to say: the note would only puzzle someone who never installed them.
+  if ! $auto && [[ -n $(saved TR_URL) ]] &&
+    { systemctl cat radarr.service >/dev/null 2>&1 || systemctl cat sonarr.service >/dev/null 2>&1; }; then
     client="In Radarr and Sonarr, add Transmission as the download client (host 127.0.0.1, port 9091), so requests show on the Downloads page."
   fi
   if [[ $(jq -r '.initialized // false' <<<"$public") == true ]]; then

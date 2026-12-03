@@ -549,7 +549,8 @@ def firstboot_state():
         mark, title = m[1], m[2]
         if mark == 'x':
             title = title.replace(' stopped.', '').split(' The end of its log')[0]
-        if mark == '::' and not title.startswith('Install ('):
+        # setup-tui.sh announces the install step with ::, as install.sh does its own lines: only that one counts.
+        if mark == '::' and not title.startswith(('Installing the apps', 'Install (')):
             continue
         status = {'..': 'working', '::': 'working', '+': 'done', 'x': 'failed'}[mark]
         for p in parts:

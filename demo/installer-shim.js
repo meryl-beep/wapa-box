@@ -32,13 +32,14 @@
   function firstboot() {
     const s = store.get();
     const a = s.answers || {};
-    const titles = ['Install (install.sh: packages and services; the AUR builds take a while)', 'Jellyfin: first run and sign-in',
-      'Media folders', 'Plugins', 'Hardware transcoding'];
-    if ((a.picks || []).includes('shoko')) titles.push('Shoko and AniDB');
-    if ((a.picks || []).includes('seerr')) titles.push('Jellyseerr');
-    if (a.vpnConf) titles.push('VPN for downloads (Proton VPN)');
-    titles.push('Headless', 'Sign-in security');
-    if (a.outside) titles.push('HTTPS certificate', 'Dynamic DNS');
+    // The same plain names setup-tui.sh gives its steps.
+    const titles = ['Installing the apps (the longest part, about 15 minutes)', 'Setting up Jellyfin and your account',
+      'Adding your media folders', "Adding Jellyfin's extras (subtitles, anime details)", 'Getting the graphics chip ready for video'];
+    if ((a.picks || []).includes('shoko')) titles.push('Setting up anime matching (Shoko)');
+    if ((a.picks || []).includes('seerr')) titles.push('Setting up Requests');
+    if (a.vpnConf) titles.push('Sending downloads through the VPN');
+    titles.push('Making it run without a keyboard or mouse', 'Turning on sign-in protection');
+    if (a.outside) titles.push('Getting the certificate for secure access from outside', 'Keeping your web address pointed at home');
     if (!s.bootStart) { s.bootStart = Date.now(); store.set(s); }
     const n = Math.floor((Date.now() - s.bootStart) / 1400) - 1;   // a moment "waiting for the internet" first
     if (n < 0) return { state: 'net', parts: [] };

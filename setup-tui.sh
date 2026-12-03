@@ -513,17 +513,20 @@ run_all() {
   mkdir -p "$LOGS"
   say "Installing. Each part keeps a log in $LOGS"
   rest=("${steps[@]}")
-  step install "Install (install.sh: packages and services; the AUR builds take a while)" sudo env "${env[@]}" bash "$INSTALL" "${flags[@]}"
-  local -A title=([jellyfin]="Jellyfin: first run and sign-in" [libraries]="Media folders" [plugins]="Plugins"
-    [gpu]="Hardware transcoding" [shoko]="Shoko and AniDB" [seerr]="Jellyseerr" [arr]="Automation: Sonarr, Radarr, Prowlarr"
-    [vpn]="VPN for downloads (Proton VPN)" [headless]="Headless" [security]="Sign-in security" [https]="HTTPS certificate")
+  step install "Installing the apps (the longest part, about 15 minutes)" sudo env "${env[@]}" bash "$INSTALL" "${flags[@]}"
+  # Plain names: the first-boot page shows these to people who may not know Linux or the apps.
+  local -A title=([jellyfin]="Setting up Jellyfin and your account" [libraries]="Adding your media folders"
+    [plugins]="Adding Jellyfin's extras (subtitles, anime details)" [gpu]="Getting the graphics chip ready for video"
+    [shoko]="Setting up anime matching (Shoko)" [seerr]="Setting up Requests" [arr]="Setting up automatic downloads"
+    [vpn]="Sending downloads through the VPN" [headless]="Making it run without a keyboard or mouse"
+    [security]="Turning on sign-in protection" [https]="Getting the certificate for secure access from outside")
   for s in "${steps[@]}"; do
     rest=("${rest[@]:1}")
     step "$s" "${title[$s]}" env "WAPA_ANSWERS=$ANS" bash "$SETUP" "$s"
   done
   if picked ddns; then
     if grep -qs '^HTTPS=on$' "${WAPA_CONF:-/etc/wapa-box.conf}"; then
-      step ddns "Dynamic DNS" sudo env WAPA_WIZARD=1 WAPA_UNATTENDED=1 DDNS=on bash "$INSTALL"
+      step ddns "Keeping your web address pointed at home" sudo env WAPA_WIZARD=1 WAPA_UNATTENDED=1 DDNS=on bash "$INSTALL"
     else
       warnings+=("Dynamic DNS: not on, since HTTPS isn't set up (./setup.sh https, then sudo DDNS=on ./install.sh)")
     fi

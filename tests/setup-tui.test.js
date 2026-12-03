@@ -231,7 +231,7 @@ test('setup-tui.sh stops at a failed step with the end of its log and how to run
   const sb = sandbox();
   const r = await run('bash', [path.join(root, 'setup-tui.sh')], tuiEnv(sb, fullScript, { failStep: 'plugins' }));
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /Plugins stopped/);
+  assert.match(r.out, /Adding Jellyfin's extras \(subtitles, anime details\) stopped/);
   assert.match(r.out, /boom in plugins/);
   assert.match(r.out, /run just that step again .*: \.\/setup\.sh plugins/);
   assert.match(r.out, /Then the steps after it: \.\/setup\.sh gpu shoko seerr headless security/);

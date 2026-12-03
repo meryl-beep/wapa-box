@@ -347,7 +347,7 @@ test('setup.sh seerr syncs Jellyseerr with libraries added after its setup, and 
   try {
     const d = sb.dir;
     fs.writeFileSync(path.join(d, 'seerr.json'), JSON.stringify({ main: { apiKey: 'seerr-key' } }));
-    fs.writeFileSync(path.join(d, 'wapa-box.conf'), `PORT=8080\nSEERR_URL=http://127.0.0.1:${server.address().port}\n`);
+    fs.writeFileSync(path.join(d, 'wapa-box.conf'), `PORT=8080\nSEERR_URL=http://127.0.0.1:${server.address().port}\nTR_URL=http://127.0.0.1:9091\n`);
     const env = { WAPA_CONF: path.join(d, 'wapa-box.conf'), WAPA_SEERR_SETTINGS: path.join(d, 'seerr.json'), STUB_UNITS: '' };
     let r = await setup(sb, 'seerr', [], env);
     assert.equal(r.code, 0, r.out);
@@ -363,6 +363,11 @@ test('setup.sh seerr syncs Jellyseerr with libraries added after its setup, and 
     assert.equal(r.code, 0, r.out);
     assert.deepEqual(calls.map(c => c.method), ['POST']);
     assert.doesNotMatch(r.out, /looks through these libraries/);
+    // No Radarr or Sonarr here: nothing about adding Transmission to them. One set up by hand: the note.
+    assert.doesNotMatch(r.out, /add Transmission/);
+    r = await setup(sb, 'seerr', [], { ...env, STUB_UNITS: 'radarr.service' });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /In Radarr and Sonarr, add Transmission as the download client/);
   } finally {
     server.close();
   }
