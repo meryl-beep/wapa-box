@@ -45,7 +45,7 @@ function remoteUnlockDialog() {
     <form method="dialog" class="request-panel" id="remote-form">
       <div class="login-head" aria-hidden="true"><span>Away from home</span><span>Sign in again</span></div>
       <h2 class="headline-small">Sign in again</h2>
-      <p class="body-medium">The System page and packages change the server itself, so from outside they need your password and a two-factor code once more. They stay open for 20 minutes, on this device only.</p>
+      <p class="body-medium">The System page and packages change the server itself, so from outside they need your password and a two-factor code once more. They stay open for 20 minutes, on this device only. Each code works once, so if you just signed in, wait for the next code in your app.</p>
       <label class="field"><span class="label-medium">Password for ${esc(session?.name || 'your account')}</span>
         <input name="pw" type="password" autocomplete="current-password" required maxlength="256"></label>
       <label class="field"><span class="label-medium">Two-factor code</span>

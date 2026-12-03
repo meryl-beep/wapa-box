@@ -77,6 +77,7 @@ class FakeJellyfin:
         self.issued = []        # every token ever given out
         self.signed_out = []    # tokens the service signed out
         self.seen = []          # Authorization headers of sign-ins
+        self.devices = {}       # token -> (user, DeviceId) of each sign-in
         self.mode = 'ok'        # or 'hang', 'error', 'junk'
         self.delay = {}         # name -> seconds to wait before answering
         self.items = {}         # item id -> what Jellyfin says about it
@@ -172,10 +173,18 @@ class FakeJellyfin:
                 time.sleep(fake.delay.get(data['Username'].lower(), 0))
                 if not user or user['pw'] != data['Pw']:
                     return self.send(401)
+                kind, _, rest = self.headers.get('Authorization', '').partition(' ')
+                device = header_parts(rest).get('DeviceId', '') if kind == 'MediaBrowser' else ''
                 with fake.lock:
+                    # As Jellyfin: signing in again on a device ends that device's other sign-ins.
+                    for old, (who, dev) in list(fake.devices.items()):
+                        if dev == device and who is user:
+                            fake.tokens.pop(old, None)
+                            del fake.devices[old]
                     token = 'tok%040x' % (len(fake.issued) + 1)
                     fake.issued.append(token)
                     fake.tokens[token] = user
+                    fake.devices[token] = (user, device)
                 # Odd spacing and an extra field: the service must hand this on byte for byte.
                 self.send(200, ('{"User": {"Id":"%s","Name":"%s", "Policy":{"IsAdministrator":%s}},'
                                 '  "AccessToken":"%s","ServerId":"srv",\n"Extra":[1, 2]}'
@@ -560,8 +569,8 @@ class Login(Case):
         self.assertEqual(status, 200)
         status, result, _ = self.login('ana', code=self.code(secret, 1))
         self.assertEqual((status, result), (401, {'error': 'bad_code'}))
-        self.assertEqual(len(self.fake.signed_out), 2)
-        self.assertEqual(len(self.fake.tokens), 2)   # direct-ana and the one good sign-in
+        self.assertEqual(len(self.fake.signed_out), 2)   # only the two refused sign-ins
+        self.assertIn('direct-ana', self.fake.tokens)
 
     def test_an_older_step_is_refused_after_a_newer_one(self):
         token = self.token('ana')
@@ -2260,6 +2269,7 @@ class RemoteTools(Case):
 
     def test_a_super_admin_signs_in_again_from_outside_and_it_opens_for_that_sign_in(self):
         secret, _, boss = self.turn_on('boss')
+        self.fake.devices[boss] = (self.fake.users['boss'], 'dev1')     # this browser's own sign-in
         # At home, as before: an admin with two-factor; the System page wants any admin.
         self.assertEqual(self.gate(boss, ip='10.0.0.1')[0], 204)
         self.assertEqual(self.gate(self.token('boss'), '/auth/admin-gate', ip='10.0.0.1')[0], 204)
@@ -2277,9 +2287,14 @@ class RemoteTools(Case):
         self.assertEqual(self.unlock(boss, code='000000')[0], 403)
         for checked in self.fake.issued[issued:]:
             self.assertIn(checked, self.fake.signed_out)
+        # The password is checked as a device of its own, so the page's sign-in lives on.
+        self.assertEqual(self.call('GET', '/auth/remote', token=boss, ip=OUTSIDE)[0], 200)
+        for seen in self.fake.seen[-2:]:
+            self.assertNotIn('DeviceId="dev1"', seen)
         self.assertEqual(self.gate(boss), (403, {'error': 'remote_locked'}))
         status, body = self.unlock(boss, code=self.code(secret, 1))
         self.assertEqual((status, body), (200, {'left': 1200}))
+        self.assertIn(boss, self.fake.tokens)
         self.assertEqual(self.gate(boss)[0], 204)
         self.assertEqual(self.gate(boss, '/auth/admin-gate')[0], 204)
         self.assertIn('X-Wapa-User-Id: ' + ADMIN, self.last_head)

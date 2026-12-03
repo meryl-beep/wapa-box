@@ -155,7 +155,7 @@ function remoteLeftText(left) {
 function remoteUnlockMessage(r) {
   switch (r?.data?.error) {
     case 'bad_login': return "That password isn't right.";
-    case 'bad_code': return "That code isn't right. Use the newest one from your app.";
+    case 'bad_code': return "That code isn't right, or it was used already. Wait for the next code in your app and try that.";
     case 'slow_down': return waitText(r.data.retryAfter);
     case 'not_super': return 'Only super admins can use the server tools from outside.';
     case 'twofactor_off': return 'Turn on two-factor first, in Settings.';

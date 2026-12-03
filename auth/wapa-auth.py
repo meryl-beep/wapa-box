@@ -1662,7 +1662,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(403, 'not_super')
         if not store.enabled(uid):
             return self.fail(403, 'twofactor_off')
-        client, _ = self.auth_header()
+        # The password is checked as a device of its own: Jellyfin ends a device's other sign-ins
+        # when it signs in again, so asking as this browser would sign the page itself out.
+        parts = self.auth_parts()
+        parts['DeviceId'] = 'wapa-recheck-' + secrets.token_hex(8)
+        client = 'MediaBrowser ' + ', '.join('%s="%s"' % (key, parts[key])
+                                             for key in ('Client', 'Device', 'DeviceId', 'Version') if key in parts)
         addr = 'addr:' + addr_key(self.addr())
         pair = name_key(name, addr)
         wait, stamp = limiter.start({pair: TRIES, addr: ADDR_TRIES})
