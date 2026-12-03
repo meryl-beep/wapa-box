@@ -911,7 +911,20 @@ async function player(view, id, query = '') {
     video.volume = Math.max(0, Math.min(1, Math.round((video.volume + d) * 10) / 10));
     osd(`Volume ${Math.round(video.volume * 100)}%`);
   };
-  const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen?.());
+  // Safari before 16.4 (older iPads) has only the webkit-prefixed calls, and where a page can't put
+  // an element full screen at all (an iPhone, or a refusal), the video's own iOS player can.
+  const fullscreen = () => {
+    const d = document;
+    const on = d.fullscreenElement || d.webkitFullscreenElement;
+    if (on) return (d.exitFullscreen || d.webkitExitFullscreen)?.call(d)?.catch?.(() => {});
+    const native = () => { if (video.webkitEnterFullscreen) try { video.webkitEnterFullscreen(); } catch { /* not ready yet */ } };
+    const ask = stage.requestFullscreen || stage.webkitRequestFullscreen;
+    if (!ask || d.fullscreenEnabled === false && d.webkitFullscreenEnabled !== true) return native();
+    try {
+      const p = ask.call(stage);
+      if (p?.catch) p.catch(native);
+    } catch { native(); }
+  };
   const icon = (btn, name, label) => {
     btn.querySelector('.material-symbols-sharp').textContent = name;
     btn.querySelector('.hud-lbl').textContent = label;
@@ -941,10 +954,11 @@ async function player(view, id, query = '') {
   video.addEventListener('pause', paintPlay);
   video.addEventListener('volumechange', paintVolume);
   const onFullscreen = () => {
-    const on = document.fullscreenElement === stage;
+    const on = (document.fullscreenElement || document.webkitFullscreenElement) === stage;
     icon($('#fullBtn'), on ? 'fullscreen_exit' : 'fullscreen', on ? 'Exit' : 'Full');
   };
   document.addEventListener('fullscreenchange', onFullscreen);
+  document.addEventListener('webkitfullscreenchange', onFullscreen);
 
   const runtime = (item.RunTimeTicks || 0) / TICKS;
   const clockEl = $('#clock');
@@ -1120,6 +1134,7 @@ async function player(view, id, query = '') {
     clearTimeout(sleepTimer);
     clearTimeout(idleTimer);
     document.removeEventListener('fullscreenchange', onFullscreen);
+    document.removeEventListener('webkitfullscreenchange', onFullscreen);
     window.removeEventListener('keydown', onKey, true);
     audioGraph?.ctx.close();
     // While a TV plays, it carries on and cast.js reports for it; this page's session ended then.
@@ -1136,6 +1151,7 @@ async function player(view, id, query = '') {
     subDlg?.remove();
     stopStyled();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (document.webkitFullscreenElement) document.webkitExitFullscreen?.();
   };
 
   // With a TV connected already, the TV plays this (cast.js); otherwise it plays here.

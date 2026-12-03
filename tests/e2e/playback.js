@@ -142,6 +142,26 @@ async function step(name, fn) {
     assert.equal(r.holder, r.video, "the subtitle canvas's div starts at the video's left edge, not past its right");
   });
 
+  await step('Full on an iPad browser that cannot put the page full screen opens the video full screen', async () => {
+    // Opera, Chrome and the rest on an iPad are WebKit in an app that may not turn on element full
+    // screen: no requestFullscreen to call, only the video's own iOS player (webkitEnterFullscreen).
+    const r = await p.evaluate(() => {
+      const proto = Element.prototype;
+      const saved = { std: proto.requestFullscreen, wk: proto.webkitRequestFullscreen };
+      delete proto.requestFullscreen;
+      delete proto.webkitRequestFullscreen;
+      const video = document.querySelector('#v');
+      let native = 0;
+      video.webkitEnterFullscreen = () => { native++; };
+      document.querySelector('#fullBtn').click();
+      proto.requestFullscreen = saved.std;
+      if (saved.wk) proto.webkitRequestFullscreen = saved.wk;
+      delete video.webkitEnterFullscreen;
+      return native;
+    });
+    assert.equal(r, 1, "the video's own full screen was asked for");
+  });
+
   await step('quality: 720p transcodes at 720p and is remembered', async () => {
     await choose(p, '#qual', '720p');
     await p.waitForFunction(() => document.querySelector('#v').dataset.level === 'Transcode · 720p · 8 Mbps');

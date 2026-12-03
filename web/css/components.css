@@ -700,6 +700,9 @@ a.chip { text-decoration: none; }
 
 .player-stage { position: relative; background: #000000; }
 .player-stage:fullscreen { display: flex; align-items: center; }
+/* Safari before 16.4 (older iPads) knows only the prefixed name; kept apart, since a selector
+   list with one it doesn't know drops the whole rule. */
+.player-stage:-webkit-full-screen { display: flex; align-items: center; width: 100%; height: 100%; }
 
 /* A 16:9 box from the start, so the page doesn't jump when the video loads; other shapes letterbox. */
 video {
@@ -711,6 +714,7 @@ video {
   border: 1px solid var(--md-outline);
 }
 .player-stage:fullscreen video { max-height: none; height: 100%; aspect-ratio: auto; border: 0; }
+.player-stage:-webkit-full-screen video { max-height: none; height: 100%; aspect-ratio: auto; border: 0; }
 /* Styled subtitles: JASSUB draws them on a canvas in a div it puts right after the video. It
    lines the canvas up with the video's top, but takes the div's left edge to be the video's.
    In full screen the stage is a flex row, so the div sat past the video's right edge and the
